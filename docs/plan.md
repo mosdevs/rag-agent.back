@@ -1,0 +1,441 @@
+# CRA RAG Chatbot - Backend Implementation Plan
+
+This plan breaks down the architecture into granular, trackable steps with checkboxes. Check off each item as you complete it.
+
+---
+
+## Phase 0: Repository Setup & Tooling
+
+### 0.1 Solution & Project Structure
+- [ ] Create solution file `CRA.RagChatbot.sln`
+- [ ] Create folder structure per architecture:
+  - [ ] `src/CRA.Shared.Kernel/`
+  - [ ] `src/CRA.Shared.Messaging/`
+  - [ ] `src/CRA.Shared.Observability/`
+  - [ ] `src/CRA.AuthService/` (Api, Application, Domain, Infrastructure, Tests)
+  - [ ] `src/CRA.ChatService/` (Api, Application, Domain, Infrastructure, Tests)
+  - [ ] `src/CRA.RagService/` (Api, Application, Domain, Infrastructure, Tests)
+  - [ ] `src/CRA.FileService/` (Api, Application, Domain, Infrastructure, Tests)
+  - [ ] `src/CRA.ApiGateway/`
+- [ ] Add all projects to solution
+- [ ] Create `Directory.Build.props` for common package versions
+- [ ] Create `.editorconfig` for consistent formatting
+- [ ] Create `.gitignore` for .NET projects
+
+### 0.2 Docker Compose (Local Stack)
+- [ ] Create `docker-compose.yml` with all services (PostgreSQL+pgvector, MongoDB, RabbitMQ, Redis)
+- [ ] Add healthchecks for all infrastructure services
+- [ ] Create `.env.example` for local configuration
+- [ ] Test `docker-compose up -d` starts all services cleanly
+- [ ] Verify pgvector extension is available in PostgreSQL container
+
+### 0.3 Shared Kernel - Building Blocks
+- [ ] **Domain**: Implement `Entity<TId>`, `AggregateRoot<TId>`, `ValueObject`, `IDomainEvent`
+- [ ] **Domain**: Add `IDomainEventPublisher` interface
+- [ ] **Cqrs**: Implement `ICommand`, `ICommand<TResult>`, `IQuery<TResult>`
+- [ ] **Cqrs**: Implement `ICommandHandler<TCommand>`, `ICommandHandler<TCommand, TResult>`, `IQueryHandler<TQuery, TResult>`
+- [ ] **Results**: Add `Result<T>`, `Result`, `Error` types (or use FluentResults)
+- [ ] **Behaviors**: Create MediatR pipeline behaviors:
+  - [ ] ValidationBehavior (FluentValidation)
+  - [ ] LoggingBehavior
+  - [ ] DomainEventPublishingBehavior
+  - [ ] TransactionBehavior (optional, for EF Core)
+- [ ] **Messaging**: Define `IMessagePublisher` interface
+- [ ] **DI**: Create `DependencyInjection.cs` extension for Shared.Kernel
+- [ ] Write unit tests for core building blocks
+
+### 0.4 Shared Messaging - RabbitMQ Implementation
+- [ ] Configure MassTransit with RabbitMQ
+- [ ] Implement `RabbitMqMessagePublisher` implementing `IMessagePublisher`
+- [ ] Set up exchange `cra.events` (topic) with routing keys
+- [ ] Add consumer configuration pattern
+- [ ] Add serialization (System.Text.Json)
+- [ ] Add retry policy and dead-letter handling
+- [ ] Create `DependencyInjection.cs` for Shared.Messaging
+- [ ] Write integration tests with Testcontainers RabbitMQ
+
+### 0.5 Shared Observability
+- [ ] Configure OpenTelemetry (logging, metrics, tracing)
+- [ ] Add Aspire integration (optional but recommended)
+- [ ] Create standard logging format with correlation IDs
+- [ ] Add custom metrics: request duration, queue depth, error rates
+- [ ] Create `DependencyInjection.cs` for Shared.Observability
+
+---
+
+## Phase 1: Auth Service (Week 1)
+
+### 1.1 Domain Layer
+- [ ] Create `User` aggregate root with: `Id`, `PhoneHash`, `PhoneNumber`, `FullName`, `AvatarUrl`, `SettingsJson`, `CreatedAt`, `UpdatedAt`
+- [ ] Create `RefreshToken` entity with: `Id`, `UserId`, `TokenHash`, `ExpiresAt`, `RevokedAt`, `ReplacedByTokenId`
+- [ ] Define domain events: `UserRegistered`
+- [ ] Add value objects: `PhoneNumber` (validation), `UserSettings` (locale, theme)
+- [ ] Implement domain logic: passwordless auth, token rotation rules
+
+### 1.2 Application Layer
+- [ ] **Commands**: `SendOtpCommand`, `VerifyOtpCommand`, `RefreshTokenCommand`, `UpdateProfileCommand`
+- [ ] **Queries**: `GetProfileQuery`
+- [ ] **Validators**: FluentValidation rules for each command
+- [ ] **Handlers**: Implement command/query handlers
+- [ ] **DTOs**: Request/Response DTOs for API
+- [ ] **Interfaces**: `IOtpProvider`, `IJwtTokenGenerator`, `IUserRepository`, `IRefreshTokenRepository`
+
+### 1.3 Infrastructure Layer
+- [ ] **EF Core**: `AuthDbContext` with User and RefreshToken configurations
+- [ ] **Migrations**: Create initial migration for Users and RefreshTokens tables
+- [ ] **Repositories**: `UserRepository`, `RefreshTokenRepository`
+- [ ] **sms.ir Integration**: Implement `OtpProvider` with rate limiting (3/min, 10/hour)
+- [ ] **JWT**: RS256 token generation (access 15min, refresh 30 days with rotation)
+- [ ] **Token Storage**: SHA256 hash for refresh tokens in DB
+- [ ] **Event Publishing**: Publish `UserRegistered` event via `IMessagePublisher`
+
+### 1.4 API Layer
+- [ ] Create `Program.cs` with:
+  - [ ] JWT Bearer authentication (RS256 validation)
+  - [ ] Rate limiting policies
+  - [ ] MediatR registration
+  - [ ] FluentValidation registration
+  - [ ] EF Core + PostgreSQL
+  - [ ] MassTransit/RabbitMQ
+  - [ ] OpenTelemetry
+- [ ] **Controllers**:
+  - [ ] `POST /api/auth/otp/send` - Send OTP
+  - [ ] `POST /api/auth/otp/verify` - Verify OTP, return tokens
+  - [ ] `POST /api/auth/refresh` - Refresh access token
+  - [ ] `GET /api/auth/profile` - Get current user profile
+  - [ ] `PUT /api/auth/profile` - Update profile
+- [ ] Add Swagger/OpenAPI documentation
+- [ ] Add global exception handling
+
+### 1.5 Auth Service Tests
+- [ ] Unit tests for domain logic
+- [ ] Unit tests for command/query handlers
+- [ ] Integration tests for API endpoints (Testcontainers PostgreSQL)
+- [ ] Contract tests for sms.ir integration (mock)
+
+---
+
+## Phase 2: Chat Service (Week 2)
+
+### 2.1 Domain Layer
+- [ ] Create `Session` aggregate root: `Id`, `UserId`, `Title`, `MessageCount`, `LastMessageAt`, `CreatedAt`
+- [ ] Create `Message` entity: `Id`, `SessionId`, `Role`, `Content`, `TokenCount`, `MetadataJson`, `CreatedAt`
+- [ ] Define domain events: `SessionCreated`, `MessageSent`, `SessionDeleted`
+- [ ] Add business rules: session ownership, message ordering
+
+### 2.2 Application Layer
+- [ ] **Commands**: `CreateSessionCommand`, `SendMessageCommand`, `DeleteSessionCommand`, `RenameSessionCommand`, `SetTypingCommand`
+- [ ] **Queries**: `GetSessionsQuery`, `GetMessagesQuery`, `SearchMessagesQuery`
+- [ ] **Handlers**: Implement all command/query handlers
+- [ ] **SignalR Integration**: Define `IChatClient` interface, hub methods
+- [ ] **Interfaces**: `ISessionRepository`, `IMessageRepository`, `IChatHubContext`
+
+### 2.3 Infrastructure Layer
+- [ ] **EF Core**: `ChatDbContext` for Session/Message projections (read models)
+- [ ] **Migrations**: Create projections tables
+- [ ] **MongoDB**: Configure `IMongoDatabase`, collections for `chat_sessions`, `chat_messages`
+- [ ] **MongoDB Repositories**: Direct write for messages, read for sessions
+- [ ] **SignalR Hub**: `ChatHub` with groups (`session-{id}`, `user-{id}`)
+  - [ ] `JoinSession`, `LeaveSession`
+  - [ ] `SendMessage` (triggers command)
+  - [ ] `SetTyping`
+- [ ] **SignalR Auth**: JWT validation from query string, map to `UserId` claim
+- [ ] **Event Handlers**: Subscribe to events to update PostgreSQL projections
+- [ ] **RAG Service Client**: HTTP client for calling RAG Service `/api/rag/ask`
+
+### 2.4 API Layer
+- [ ] Create `Program.cs` with all dependencies
+- [ ] **REST Controllers**:
+  - [ ] `POST /api/chat/sessions` - Create session
+  - [ ] `GET /api/chat/sessions` - List user sessions (with pagination)
+  - [ ] `GET /api/chat/sessions/{id}` - Get session details
+  - [ ] `PUT /api/chat/sessions/{id}` - Rename session
+  - [ ] `DELETE /api/chat/sessions/{id}` - Delete session
+  - [ ] `GET /api/chat/sessions/{id}/messages` - Get messages (pagination)
+  - [ ] `GET /api/chat/messages/search` - Search messages
+- [ ] **SignalR Endpoint**: `/hubs/chat`
+- [ ] Add Swagger documentation
+
+### 2.5 Chat Service Tests
+- [ ] Unit tests for domain and handlers
+- [ ] Integration tests for MongoDB operations
+- [ ] SignalR hub tests (functional)
+- [ ] End-to-end streaming test with mocked RAG service
+
+---
+
+## Phase 3: File Service (Week 3)
+
+### 3.1 Domain Layer
+- [ ] Create `UploadedFile` aggregate: `Id`, `UserId`, `OriginalName`, `MimeType`, `SizeBytes`, `GridFsId`, `Status`, `ChunkCount`, `ExtractedTextHash`, `CreatedAt`
+- [ ] Define events: `DocumentUploaded`, `DocumentProcessingCompleted`, `DocumentProcessingFailed`
+- [ ] Add status enum: `Uploading`, `Processing`, `Ready`, `Failed`
+
+### 3.2 Application Layer
+- [ ] **Commands**: `UploadFileCommand`, `DeleteFileCommand`, `ProcessFileCommand`
+- [ ] **Queries**: `GetUserFilesQuery`, `GetFileQuery`
+- [ ] **Handlers**: Implement all handlers
+- [ ] **Interfaces**: `IFileStorage` (GridFS), `ITextExtractor`, `IVirusScanner`, `IFileRepository`
+
+### 3.3 Infrastructure Layer
+- [ ] **EF Core**: `FileDbContext` for UploadedFile metadata
+- [ ] **Migrations**: Create UploadedFiles table
+- [ ] **MongoDB GridFS**: Configure GridFS bucket for file blobs
+- [ ] **Text Extraction**:
+  - [ ] PDF: PdfPig implementation
+  - [ ] DOCX: OpenXml implementation
+  - [ ] TXT: Direct read
+  - [ ] Streaming extraction for large files
+- [ ] **Virus Scanning**: ClamAV.Net integration (async, configurable)
+- [ ] **Chunking**: RecursiveCharacterTextSplitter with Persian separators
+- [ ] **Background Processing**: Hosted service or MassTransit consumer for `DocumentUploaded` → extract → chunk → publish `DocumentReadyForIngestion`
+- [ ] **Progress Tracking**: Update MongoDB `uploaded_files` with progress (0-100)
+
+### 3.4 API Layer
+- [ ] Create `Program.cs`
+- [ ] **Controllers**:
+  - [ ] `POST /api/files/upload` - Multipart upload (max 50MB)
+  - [ ] `GET /api/files` - List user files (left sidebar)
+  - [ ] `GET /api/files/{id}` - Get file metadata
+  - [ ] `GET /api/files/{id}/download` - Download file from GridFS
+  - [ ] `DELETE /api/files/{id}` - Delete file (GridFS + metadata + chunks)
+- [ ] Add file validation (type, size)
+- [ ] Add Swagger documentation
+
+### 3.5 File Service Tests
+- [ ] Unit tests for text extraction (PDF, DOCX, TXT)
+- [ ] Integration tests for GridFS operations
+- [ ] Virus scanning integration test (with test file)
+- [ ] End-to-end upload → process → event publishing test
+
+---
+
+## Phase 4: RAG Service (Week 4)
+
+### 4.1 Domain Layer
+- [ ] Create `DocumentChunk` entity: `Id`, `DocumentId`, `SourceType`, `SourceId`, `ChunkIndex`, `Content`, `Embedding`, `MetadataJson`, `CreatedAt`
+- [ ] Define `EmbeddingProvider` abstraction
+- [ ] Define `LlmProvider` abstraction (streaming)
+- [ ] Define events: `DocumentReadyForIngestion`, `DocumentIngested`
+- [ ] Add value objects: `SearchResult`, `RagContext`
+
+### 4.2 Application Layer
+- [ ] **Commands**: `IngestDocumentCommand`, `DeleteDocumentCommand`, `ReindexCommand`
+- [ ] **Queries**: `SearchQuery`, `AskQuery` (full RAG pipeline)
+- [ ] **Handlers**: Implement ingestion pipeline, search, and ask handlers
+- [ ] **Interfaces**: `IVectorStore`, `IEmbeddingClient`, `ILlmClient`, `IDocumentChunkRepository`
+
+### 4.3 Infrastructure Layer
+- [ ] **EF Core**: `RagDbContext` with `DocumentChunk` configuration
+  - [ ] pgvector mapping for `vector(1024)` column
+  - [ ] HNSW index creation in migration
+- [ ] **Migrations**: Create DocumentChunks table with pgvector
+- [ ] **Embedding Client**: HTTP client for BGE-M3 (vLLM/TGI on port 8001)
+  - [ ] Batch embedding support (32-64 batch size)
+  - [ ] Retry and timeout policies
+- [ ] **LLM Client**: HTTP client for Qwen2.5-14B (vLLM on port 8002)
+  - [ ] Streaming response handling (SSE)
+  - [ ] Token counting
+- [ ] **Vector Store**: EF Core + pgvector operations
+  - [ ] Vector similarity search (`embedding <=> $1`)
+  - [ ] Hybrid search: vector + BM25 (tsvector)
+  - [ ] RRF (Reciprocal Rank Fusion) combination
+- [ ] **Ingestion Pipeline**:
+  - [ ] Consumer for `DocumentReadyForIngestion`
+  - [ ] Chunk → embed → store
+  - [ ] Publish `DocumentIngested` on completion
+- [ ] **Reranker** (optional): Cross-encoder integration point
+
+### 4.4 API Layer
+- [ ] Create `Program.cs`
+- [ ] **Controllers**:
+  - [ ] `POST /api/rag/ingest` - Trigger ingestion (internal)
+  - [ ] `POST /api/rag/search` - Hybrid search only
+  - [ ] `POST /api/rag/ask` - Full RAG pipeline (streaming)
+    - [ ] Request: question, sessionId, attachedFileIds, options
+    - [ ] Response: Server-Sent Events (SSE) or SignalR-compatible streaming
+- [ ] Add Swagger documentation
+
+### 4.5 GPU / Model Setup (H200)
+- [ ] Deploy vLLM for BGE-M3 on port 8001 (FP8 quantization)
+- [ ] Deploy vLLM for Qwen2.5-14B-Instruct on port 8002 (AWQ 4-bit or FP8)
+- [ ] Configure PagedAttention, max-model-len 32768
+- [ ] Test embedding endpoint: `POST /v1/embeddings`
+- [ ] Test generation endpoint: `POST /v1/chat/completions` (streaming)
+- [ ] Benchmark throughput and latency
+
+### 4.6 RAG Service Tests
+- [ ] Unit tests for chunking logic (Persian separators)
+- [ ] Integration tests for pgvector operations
+- [ ] Embedding client tests (mock vLLM)
+- [ ] LLM client streaming tests
+- [ ] End-to-end Ask pipeline test
+- [ ] Hybrid search accuracy tests
+
+---
+
+## Phase 5: API Gateway & Integration (Week 5)
+
+### 5.1 YARP API Gateway
+- [ ] Create `CRA.ApiGateway` project
+- [ ] Configure `Program.cs` with YARP ReverseProxy
+- [ ] **Routes** (per architecture):
+  - [ ] `/api/auth/**` → Auth Service
+  - [ ] `/api/chat/**` → Chat Service
+  - [ ] `/api/rag/**` → RAG Service
+  - [ ] `/api/files/**` → File Service
+  - [ ] `/hubs/chat` → Chat Service (WebSockets enabled)
+- [ ] **Clusters**: Define destinations for each service
+- [ ] **Authentication**: JWT validation policy (shared key/authority)
+- [ ] **Rate Limiting**: Fixed window policies per route
+- [ ] **CORS**: Configure for frontend origin
+- [ ] **Health Checks**: Aggregate health from all services
+- [ ] **Request Logging**: Correlation ID propagation
+
+### 5.2 Service-to-Service Communication
+- [ ] Configure service discovery (static in docker-compose, DNS in K8s)
+- [ ] Add resilience: Polly policies (retry, circuit breaker, timeout)
+- [ ] Configure HttpClient factories with policies
+- [ ] Add distributed tracing headers propagation
+
+### 5.3 Cross-Cutting Concerns
+- [ ] **Global Exception Handling**: Consistent error format across services
+- [ ] **Correlation IDs**: Middleware to generate/propagate `X-Correlation-ID`
+- [ ] **API Versioning**: Strategy for future versions
+- [ ] **Security Headers**: HSTS, CSP, etc.
+
+### 5.4 Docker Compose - Full Stack
+- [ ] Update `docker-compose.yml` to include all 4 services + Gateway
+- [ ] Configure service dependencies and startup order
+- [ ] Add environment variables for all services
+- [ ] Test full stack: `docker-compose up -d`
+- [ ] Verify inter-service communication works
+- [ ] Test end-to-end flow: Upload → Process → Chat → RAG
+
+---
+
+## Phase 6: CRA Dataset Ingestion (Parallel/After Core)
+
+### 6.1 Dataset Preparation
+- [ ] Obtain CRA dataset (format: JSON/CSV/Parquet)
+- [ ] Create ingestion script/project
+- [ ] Map dataset fields to `DocumentChunk` (SourceType: `cra_dataset`)
+- [ ] Implement batch ingestion with progress tracking
+- [ ] Run bulk load (monitor pgvector HNSW index build)
+- [ ] Verify search quality on dataset
+
+### 6.2 Incremental Ingestion (Future)
+- [ ] Design change detection mechanism
+- [ ] Implement incremental update pipeline
+
+---
+
+## Phase 7: Testing, Observability & Polish
+
+### 7.1 Integration & Contract Tests
+- [ ] Testcontainers-based integration tests for each service
+- [ ] Contract tests between services (Pact or similar)
+- [ ] End-to-end scenario tests:
+  - [ ] User registration → login → create session → send message → get response
+  - [ ] File upload → processing → attach to chat → RAG uses file content
+  - [ ] Session persistence across reconnections
+
+### 7.2 Observability
+- [ ] **Distributed Tracing**: Verify traces flow through Gateway → Services → RabbitMQ
+- [ ] **Metrics Dashboards**: Create Grafana dashboards for:
+  - [ ] Request latency (p50, p95, p99) per service
+  - [ ] Error rates
+  - [ ] SignalR connection count
+  - [ ] RAG pipeline latency (embedding + search + generation)
+  - [ ] Queue depths (RabbitMQ)
+  - [ ] GPU utilization (H200)
+- [ ] **Alerting**: Basic alerts for error rates, latency, disk space
+- [ ] **Logging**: Structured JSON logs with correlation IDs
+
+### 7.3 Performance Tuning
+- [ ] pgvector HNSW index tuning (m, ef_construction)
+- [ ] Connection pooling (PostgreSQL, MongoDB, RabbitMQ)
+- [ ] vLLM batching and concurrency settings
+- [ ] SignalR scale-out (Redis backplane if multi-instance)
+
+### 7.4 Security Hardening
+- [ ] Input validation on all endpoints
+- [ ] Rate limiting enforcement
+- [ ] File upload validation (magic bytes, size, type)
+- [ ] JWT token validation (clock skew, audience, issuer)
+- [ ] CORS policy restriction
+- [ ] Secrets management (no secrets in code/config)
+
+### 7.5 Documentation
+- [ ] API documentation (Swagger UI accessible via Gateway)
+- [ ] Architecture decision records (ADRs)
+- [ ] Runbook for common operations
+- [ ] Deployment guide
+
+---
+
+## Phase 8: Deployment Preparation
+
+### 8.1 Container Images
+- [ ] Create optimized Dockerfiles for each service (multi-stage)
+- [ ] Build and push images to registry
+- [ ] Scan images for vulnerabilities
+
+### 8.2 Kubernetes / Production Config
+- [ ] Create Helm charts or K8s manifests
+- [ ] Configure:
+  - [ ] HorizontalPodAutoscaler for each service
+  - [ ] PodDisruptionBudgets
+  - [ ] Resource limits/requests (especially GPU for RAG)
+  - [ ] Secrets management (External Secrets Operator / Vault)
+  - [ ] Ingress with TLS
+  - [ ] NetworkPolicies
+- [ ] Configure pgvector on managed PostgreSQL (Cloud SQL, RDS, etc.)
+- [ ] Configure managed MongoDB (Atlas) or self-hosted replica set
+- [ ] Configure managed RabbitMQ or self-hosted cluster
+
+### 8.3 CI/CD Pipeline
+- [ ] Build pipeline: compile, test, build images
+- [ ] Deploy pipeline: staging → production
+- [ ] Database migration strategy (EF Core migrations on deploy)
+- [ ] Smoke tests post-deploy
+
+---
+
+## Open Decisions (Track Resolution)
+
+| Decision | Options | Status | Resolution |
+|----------|---------|--------|------------|
+| CRA dataset ingestion | One-time bulk vs incremental | ☐ Pending | |
+| Persian text normalization | Hazm, custom, none | ☐ Pending | |
+| Reranker model | BGE-Reranker-v2-M3, none | ☐ Pending | |
+| Deployment target | K8s (Aspire → K8s), Azure Container Apps, VMs | ☐ Pending | |
+| Multi-tenancy | Single org vs multi-org | ☐ Pending | |
+| Chat history retention | TTL 1 year, manual delete | ☐ Pending | |
+
+---
+
+## Progress Tracking
+
+```
+Phase 0: Repository Setup          [ ] [ ] [ ] [ ] [ ]  0/5
+Phase 1: Auth Service              [ ] [ ] [ ] [ ] [ ]  0/5
+Phase 2: Chat Service              [ ] [ ] [ ] [ ] [ ]  0/5
+Phase 3: File Service              [ ] [ ] [ ] [ ] [ ]  0/5
+Phase 4: RAG Service               [ ] [ ] [ ] [ ] [ ]  0/5
+Phase 5: API Gateway & Integration [ ] [ ] [ ] [ ] [ ]  0/5
+Phase 6: CRA Dataset Ingestion     [ ] [ ]             0/2
+Phase 7: Testing & Observability   [ ] [ ] [ ] [ ] [ ]  0/5
+Phase 8: Deployment Preparation    [ ] [ ] [ ] [ ]      0/4
+```
+
+---
+
+## Notes
+
+- Each phase builds on the previous; complete Phase 0-1 before starting Phase 2
+- Phases 3-4 can be developed in parallel by different team members
+- GPU setup (Phase 4.5) can start early as it's infrastructure-dependent
+- Keep the `plan.md` updated - check off items as you go
+- Add new items discovered during implementation
+- Record decisions in the "Open Decisions" table as they're made
