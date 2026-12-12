@@ -1,0 +1,172 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: cra-staging
+resources:
+- ../../base
+patches:
+- target:
+    kind: Namespace
+    name: cra-backend
+  patch: |
+    - op: replace
+      path: /metadata/name
+      value: cra-staging
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-auth-config
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/staging/auth-config
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-chat-config
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/staging/chat-config
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-file-config
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/staging/file-config
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-gateway-config
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/staging/gateway-config
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-trust-bundle
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/staging/trust-bundle
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-auth-tls
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/staging/auth-tls
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-chat-tls
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/staging/chat-tls
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-file-tls
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/staging/file-tls
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-gateway-tls
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/staging/gateway-tls
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-public-tls
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/staging/public-tls
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-auth-migration
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/staging/auth-migration
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-chat-migration
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/staging/chat-migration
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-file-migration
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/staging/file-migration
+- target:
+    kind: Deployment
+    name: .*
+  patch: |
+    - op: replace
+      path: /spec/replicas
+      value: 1
+- target:
+    kind: HorizontalPodAutoscaler
+    name: .*
+  patch: |
+    - op: replace
+      path: /spec/minReplicas
+      value: 1
+    - op: replace
+      path: /spec/maxReplicas
+      value: 2
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-observability-config
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/staging/observability-config
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-private-rag-tls
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/staging/private-rag-tls
+- target:
+    kind: PodDisruptionBudget
+    name: .*
+  patch: |
+    - op: replace
+      path: /spec/minAvailable
+      value: 0

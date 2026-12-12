@@ -1,0 +1,287 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dns-and-telemetry
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: cra-backend
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+    ports:
+    - protocol: TCP
+      port: 53
+    - protocol: UDP
+      port: 53
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: telemetry
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: collector
+    ports:
+    - protocol: TCP
+      port: 4317
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gateway
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: cra-edge
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: approved-gateway-controller
+    ports:
+    - protocol: TCP
+      port: 8443
+  egress:
+  - to:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: auth-service
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: chat-service
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: file-service
+    ports:
+    - protocol: TCP
+      port: 8443
+  - to:
+    - ipBlock:
+        cidr: 192.0.2.40/32
+    ports:
+    - protocol: TCP
+      port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: auth-traffic
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: auth-service
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: gateway
+    ports:
+    - protocol: TCP
+      port: 8443
+  egress:
+  - to:
+    - ipBlock:
+        cidr: 192.0.2.10/32
+    ports:
+    - protocol: TCP
+      port: 5432
+  - to:
+    - ipBlock:
+        cidr: 192.0.2.30/32
+    ports:
+    - protocol: TCP
+      port: 5672
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: infrastructure
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: sms-egress-proxy
+    ports:
+    - protocol: TCP
+      port: 3128
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: infrastructure
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: rabbitmq-tls-proxy
+    ports:
+    - protocol: TCP
+      port: 5672
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: chat-traffic
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: chat-service
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: gateway
+    ports:
+    - protocol: TCP
+      port: 8443
+  egress:
+  - to:
+    - ipBlock:
+        cidr: 192.0.2.10/32
+    ports:
+    - protocol: TCP
+      port: 5432
+  - to:
+    - ipBlock:
+        cidr: 192.0.2.30/32
+    ports:
+    - protocol: TCP
+      port: 5672
+  - to:
+    - ipBlock:
+        cidr: 192.0.2.20/32
+    ports:
+    - protocol: TCP
+      port: 27017
+  - to:
+    - ipBlock:
+        cidr: 192.0.2.40/32
+    ports:
+    - protocol: TCP
+      port: 443
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: infrastructure
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: rabbitmq-tls-proxy
+    ports:
+    - protocol: TCP
+      port: 5672
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: file-traffic
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: file-service
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: gateway
+    ports:
+    - protocol: TCP
+      port: 8443
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: cra-edge
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: approved-private-gateway-controller
+    ports:
+    - protocol: TCP
+      port: 8443
+  egress:
+  - to:
+    - ipBlock:
+        cidr: 192.0.2.10/32
+    ports:
+    - protocol: TCP
+      port: 5432
+  - to:
+    - ipBlock:
+        cidr: 192.0.2.30/32
+    ports:
+    - protocol: TCP
+      port: 5672
+  - to:
+    - ipBlock:
+        cidr: 192.0.2.20/32
+    ports:
+    - protocol: TCP
+      port: 27017
+  - to:
+    - ipBlock:
+        cidr: 192.0.2.40/32
+    ports:
+    - protocol: TCP
+      port: 443
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: infrastructure
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: clamav
+    ports:
+    - protocol: TCP
+      port: 3310
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: infrastructure
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: rabbitmq-tls-proxy
+    ports:
+    - protocol: TCP
+      port: 5672
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: migration-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: migration
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - ipBlock:
+        cidr: 192.0.2.10/32
+    ports:
+    - protocol: TCP
+      port: 5432

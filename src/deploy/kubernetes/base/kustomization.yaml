@@ -1,0 +1,25 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - workloads.yaml
+  - services.yaml
+  - autoscaling.yaml
+  - secrets.yaml
+  - network-policies.yaml
+  - edge.yaml
+configMapGenerator:
+  - name: cra-runtime
+    literals:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - ASPNETCORE_HTTP_PORTS=8080
+      - ASPNETCORE_HTTPS_PORTS=8443
+      - Kestrel__Certificates__Default__Path=/run/tls/tls.crt
+      - Kestrel__Certificates__Default__KeyPath=/run/tls/tls.key
+      - SSL_CERT_FILE=/run/trust/ca-bundle.crt
+      - OTEL_EXPORTER_OTLP_ENDPOINT=https://collector.telemetry.svc:4317
+      - OTEL_EXPORTER_OTLP_PROTOCOL=grpc
+      - OTEL_EXPORTER_OTLP_CERTIFICATE=/run/trust/ca-bundle.crt
+      - DOTNET_EnableDiagnostics=0
+      - DOTNET_CLI_TELEMETRY_OPTOUT=1
+      - TMPDIR=/tmp

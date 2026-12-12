@@ -1,0 +1,127 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cra-backend-ca
+data:
+  ca.crt: REPLACE_WITH_PUBLIC_BACKEND_CA_PEM
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: cra-edge
+spec:
+  gatewayClassName: cra-approved
+  listeners:
+  - name: https
+    port: 443
+    protocol: HTTPS
+    hostname: api.example.invalid
+    tls:
+      mode: Terminate
+      certificateRefs:
+      - kind: Secret
+        name: cra-public-tls
+    allowedRoutes:
+      namespaces:
+        from: Same
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: cra-public-api
+spec:
+  parentRefs:
+  - name: cra-edge
+    sectionName: https
+  hostnames:
+  - api.example.invalid
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /api
+    - path:
+        type: PathPrefix
+        value: /hubs/chat
+    timeouts:
+      request: 0s
+      backendRequest: 0s
+    backendRefs:
+    - name: gateway
+      port: 8443
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: BackendTLSPolicy
+metadata:
+  name: cra-gateway-tls
+spec:
+  targetRefs:
+  - group: ''
+    kind: Service
+    name: gateway
+    sectionName: https
+  validation:
+    caCertificateRefs:
+    - group: ''
+      kind: ConfigMap
+      name: cra-backend-ca
+    hostname: gateway.internal.example.invalid
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: cra-rag-private-edge
+spec:
+  gatewayClassName: cra-internal
+  listeners:
+  - name: rag-files
+    port: 443
+    protocol: HTTPS
+    hostname: files.internal.example.invalid
+    tls:
+      mode: Terminate
+      certificateRefs:
+      - kind: Secret
+        name: cra-private-rag-tls
+    allowedRoutes:
+      namespaces:
+        from: Same
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: cra-rag-file-internal
+spec:
+  parentRefs:
+  - name: cra-rag-private-edge
+    sectionName: rag-files
+  hostnames:
+  - files.internal.example.invalid
+  rules:
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /api/files/internal
+    timeouts:
+      request: 30s
+      backendRequest: 30s
+    backendRefs:
+    - name: file-service
+      port: 8443
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: BackendTLSPolicy
+metadata:
+  name: cra-file-backend-tls
+spec:
+  targetRefs:
+  - group: ''
+    kind: Service
+    name: file-service
+    sectionName: https
+  validation:
+    caCertificateRefs:
+    - group: ''
+      kind: ConfigMap
+      name: cra-backend-ca
+    hostname: file-service

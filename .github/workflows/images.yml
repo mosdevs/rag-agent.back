@@ -1,0 +1,112 @@
+name: Build and scan backend images
+
+on:
+  workflow_call:
+    inputs:
+      publish:
+        description: Publish the exact scanned images to GHCR
+        required: true
+        type: boolean
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: auth, service: AuthService, target: runtime }
+          - { name: chat, service: ChatService, target: runtime }
+          - { name: file, service: FileService, target: runtime }
+          - { name: gateway, service: ApiGateway, target: runtime }
+          - { name: auth-migrations, service: AuthService, target: migrations }
+          - { name: chat-migrations, service: ChatService, target: migrations }
+          - { name: file-migrations, service: FileService, target: migrations }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Select a release tag
+        id: image
+        env:
+          REPOSITORY: ${{ github.repository }}
+          NAME: ${{ matrix.name }}
+        run: |
+          image="ghcr.io/${REPOSITORY,,}-$NAME"
+          printf 'name=%s\n' "$image" >> "$GITHUB_OUTPUT"
+          printf 'ref=%s:sha-%s\n' "$image" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: src/docker/Dockerfile
+          target: ${{ matrix.target }}
+          build-args: SERVICE=${{ matrix.service }}
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: ${{ steps.image.outputs.ref }}
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,scope=${{ matrix.name }},mode=max
+      - name: Extract SQL for independent review
+        if: matrix.target == 'migrations'
+        env:
+          IMAGE: ${{ steps.image.outputs.ref }}
+          NAME: ${{ matrix.name }}
+        run: |
+          mkdir -p reports
+          container=$(docker create "$IMAGE")
+          trap 'docker rm "$container" >/dev/null' EXIT
+          docker cp "$container:/migrations/migration.sql" "reports/$NAME.sql"
+      - name: Scan OS and library vulnerabilities before publishing
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
+          scan-type: image
+          image-ref: ${{ steps.image.outputs.ref }}
+          scanners: vuln
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          exit-code: '1'
+          format: json
+          output: trivy.json
+          timeout: 10m
+          cache: false
+      - name: Authenticate for an explicitly requested release
+        if: inputs.publish
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push the scanned image and record its digest
+        if: inputs.publish
+        env:
+          IMAGE: ${{ steps.image.outputs.ref }}
+          NAME: ${{ matrix.name }}
+        run: |
+          docker push "$IMAGE"
+          digest_ref=$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
+          python3 src/ci/release.py part "$NAME" "$digest_ref" "$GITHUB_SHA" "digest-$NAME.json"
+      - name: Retain scan and migration evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-evidence-${{ matrix.name }}
+          path: |
+            trivy.json
+            reports/*.sql
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Retain published digest
+        if: inputs.publish
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.name }}
+          path: digest-${{ matrix.name }}.json
+          if-no-files-found: error
+          retention-days: 30

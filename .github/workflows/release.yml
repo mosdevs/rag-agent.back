@@ -1,0 +1,132 @@
+name: Publish and promote backend release
+
+on:
+  workflow_dispatch:
+    inputs:
+      deployment:
+        description: Publish only, deploy staging, or promote staging then production
+        type: choice
+        required: true
+        default: publish-only
+        options: [publish-only, staging, production]
+
+permissions:
+  contents: read
+
+# One release owns the migration/rollout sequence; never cancel a running deploy.
+concurrency:
+  group: backend-release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Validate deployment assets and release gates
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cra-ci"
+          "$RUNNER_TEMP/cra-ci/bin/pip" install --requirement src/ci/requirements.txt
+          curl --fail --silent --show-error --location https://dl.k8s.io/release/v1.37.4/bin/linux/amd64/kubectl -o "$RUNNER_TEMP/cra-ci/bin/kubectl"
+          printf 'dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8  %s\n' "$RUNNER_TEMP/cra-ci/bin/kubectl" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/cra-ci/bin/kubectl"
+          export PATH="$RUNNER_TEMP/cra-ci/bin:$PATH"
+          curl --fail --silent --show-error --location https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o "$RUNNER_TEMP/cra-ci/actionlint.tar.gz"
+          printf '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  %s\n' "$RUNNER_TEMP/cra-ci/actionlint.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/cra-ci/actionlint.tar.gz" -C "$RUNNER_TEMP/cra-ci" actionlint
+          chmod +x "$RUNNER_TEMP/cra-ci/actionlint"
+          export PATH="$RUNNER_TEMP/cra-ci/bin:$RUNNER_TEMP/cra-ci:$PATH"
+          bash src/ci/verify.sh
+      - name: Verify the release revision
+        env:
+          DOTNET_COMMAND: dotnet
+        run: bash src/operations/verify.sh "$RUNNER_TEMP/results"
+      - name: Retain test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-verification-results
+          path: ${{ runner.temp }}/results/*.trx
+          if-no-files-found: warn
+  images:
+    needs: verify
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/images.yml
+    with:
+      publish: true
+  manifest:
+    needs: images
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+      - name: Assemble immutable release
+        run: python3 src/ci/release.py assemble digests "$GITHUB_SHA" release.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-release
+          path: release.json
+          if-no-files-found: error
+          retention-days: 90
+  staging:
+    needs: manifest
+    if: inputs.deployment != 'publish-only'
+    # Private-network runner: never use this label for pull-request workflows.
+    runs-on: [self-hosted, linux, x64, cra-deploy]
+    environment: staging
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: backend-release
+          path: ${{ runner.temp }}/cra-release-${{ github.run_id }}
+      - name: Migrate, roll out and smoke test staging
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+          KUBE_CONTEXT: ${{ vars.KUBE_CONTEXT }}
+          CRA_NAMESPACE: ${{ vars.CRA_NAMESPACE }}
+          CRA_PUBLIC_ORIGIN: ${{ vars.CRA_PUBLIC_ORIGIN }}
+          CRA_CONFIG_REVISION: ${{ vars.CRA_CONFIG_REVISION }}
+          CRA_SMOKE_ACCESS_TOKEN: ${{ secrets.CRA_SMOKE_ACCESS_TOKEN }}
+        run: bash src/ci/deploy.sh staging "$RUNNER_TEMP/cra-release-$GITHUB_RUN_ID/release.json"
+  production:
+    needs: staging
+    if: inputs.deployment == 'production'
+    runs-on: [self-hosted, linux, x64, cra-deploy]
+    environment: production
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: backend-release
+          path: ${{ runner.temp }}/cra-release-${{ github.run_id }}
+      - name: Promote the same tested images to production
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+          KUBE_CONTEXT: ${{ vars.KUBE_CONTEXT }}
+          CRA_NAMESPACE: ${{ vars.CRA_NAMESPACE }}
+          CRA_PUBLIC_ORIGIN: ${{ vars.CRA_PUBLIC_ORIGIN }}
+          CRA_CONFIG_REVISION: ${{ vars.CRA_CONFIG_REVISION }}
+          CRA_SMOKE_ACCESS_TOKEN: ${{ secrets.CRA_SMOKE_ACCESS_TOKEN }}
+        run: bash src/ci/deploy.sh production "$RUNNER_TEMP/cra-release-$GITHUB_RUN_ID/release.json"

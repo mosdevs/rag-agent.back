@@ -1,0 +1,57 @@
+name: Backend verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Validate deployment assets and release gates
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cra-ci"
+          "$RUNNER_TEMP/cra-ci/bin/pip" install --requirement src/ci/requirements.txt
+          curl --fail --silent --show-error --location https://dl.k8s.io/release/v1.37.4/bin/linux/amd64/kubectl -o "$RUNNER_TEMP/cra-ci/bin/kubectl"
+          printf 'dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8  %s\n' "$RUNNER_TEMP/cra-ci/bin/kubectl" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/cra-ci/bin/kubectl"
+          export PATH="$RUNNER_TEMP/cra-ci/bin:$PATH"
+          curl --fail --silent --show-error --location https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o "$RUNNER_TEMP/cra-ci/actionlint.tar.gz"
+          printf '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  %s\n' "$RUNNER_TEMP/cra-ci/actionlint.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/cra-ci/actionlint.tar.gz" -C "$RUNNER_TEMP/cra-ci" actionlint
+          chmod +x "$RUNNER_TEMP/cra-ci/actionlint"
+          export PATH="$RUNNER_TEMP/cra-ci/bin:$RUNNER_TEMP/cra-ci:$PATH"
+          bash src/ci/verify.sh
+      - name: Compile, format and run all suites against disposable stores
+        env:
+          DOTNET_COMMAND: dotnet
+        run: bash src/operations/verify.sh "$RUNNER_TEMP/results"
+      - name: Retain test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verification-results
+          path: ${{ runner.temp }}/results/*.trx
+          if-no-files-found: warn
+          retention-days: 14
+  images:
+    needs: verify
+    uses: ./.github/workflows/images.yml
+    with:
+      publish: false

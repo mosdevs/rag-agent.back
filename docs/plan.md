@@ -419,28 +419,26 @@ Implementation notes (2026-12-12):
 ## Phase 8: Deployment Preparation
 
 ### 8.1 Container Images
-- [ ] Create optimized Dockerfiles for each service (multi-stage)
-- [ ] Build and push images to registry
-- [ ] Scan images for vulnerabilities
+- [x] Optimize multi-stage images for the four backend services and isolated Auth/Chat/File migration jobs; preserve the repository-pinned SDK and exclude secrets/build artifacts from the context
+- [ ] Build and publish release images to the registry (manual, verified GitHub workflow; not run in this task)
+- [ ] Scan the release images for vulnerabilities (blocking HIGH/CRITICAL CI gate; no registry images were available to scan in this task)
 
 ### 8.2 Kubernetes / Production Config
-- [ ] Create Helm charts or K8s manifests
-- [ ] Configure:
-  - [ ] HorizontalPodAutoscaler for each service
-  - [ ] PodDisruptionBudgets
-  - [ ] Resource limits/requests (especially GPU for RAG)
-  - [ ] Secrets management (External Secrets Operator / Vault)
-  - [ ] Ingress with TLS
-  - [ ] NetworkPolicies
-- [ ] Configure pgvector on managed PostgreSQL (Cloud SQL, RDS, etc.)
-- [ ] Configure managed MongoDB (Atlas) or self-hosted replica set
-- [ ] Configure managed RabbitMQ or self-hosted cluster
+- [x] Create provider-neutral Kustomize staging/production references for Gateway, Auth, Chat and File; Python owns RAG per ADR 0004
+- [x] Configure autoscaling for Gateway/Auth/File; keep Chat at one replica with no overlapping rollout until its SignalR backplane is tested; configure PodDisruptionBudgets
+- [x] Set initial CPU, memory, ephemeral-storage and parser scratch limits; configure External Secrets contracts, verified edge and service TLS, and restrictive NetworkPolicy templates
+- [ ] Apply real public/private endpoints, trusted proxy addresses, controller/CA/secret-store identities and restrictive egress addresses from the selected hosting environment
+- [ ] Configure managed Auth/Chat/File PostgreSQL, MongoDB replica-set and RabbitMQ infrastructure; their provider and host are open decisions. Python-owned vector indexes/pgvector are outside this backend deployment
+- [ ] Complete production deployment only after replacing prerelease .NET 10 RC2 SDK/runtime pins with an approved, supported release; no framework upgrade or production deployment was authorized here
 
 ### 8.3 CI/CD Pipeline
-- [ ] Build pipeline: compile, test, build images
-- [ ] Deploy pipeline: staging → production
-- [ ] Database migration strategy (EF Core migrations on deploy)
-- [ ] Smoke tests post-deploy
+- [x] Add GitHub Actions PR/main verification plus explicit manual release, immutable runtime/migration image digests and blocking image scans
+- [x] Add protected staging → production deployment flow that promotes the same digest set; no push or automatic production deployment
+- [x] Generate and review separate idempotent EF migration images; run isolated TLS-verified Auth, Chat and File migration jobs sequentially, with advisory locking and no API startup migrations
+- [x] Add read-only, bounded post-deploy checks for TLS, authorization, private File routes, database-backed Auth/Chat/File reads and SignalR negotiation
+- [ ] Run the GitHub image build and vulnerability scan, then deploy/smoke-test staging and production against approved hosted infrastructure
+
+Phase 8 implementation notes (2026-12-12): ADR 0008 records the deployable backend scope and explicit hosting/provider prerequisites. See the Kubernetes guide at ../src/deploy/kubernetes/README.md and release guide at ../src/ci/README.md. Four-service publish and all three migration SQL generation/application/replay were validated locally against disposable PostgreSQL; image builds, registry publication/scanning and cluster deployment remain unexecuted because Docker daemon and hosting infrastructure/credentials were unavailable. Inspection of `/home/mos/Desktop/rag/` confirmed it is currently a CLI/library without an HTTP server, JWT validation, File adapter, container packaging or deployment manifests; full-stack RAG deployment remains blocked until those external capabilities are implemented and accepted. The SQL BOM failure and prerelease EF-tool runtime setting were fixed. Database products remain existing externally owned infrastructure; no cloud, pgvector engine, Python model, GPU, managed broker, or tenant/retention choices were introduced.
 
 ---
 

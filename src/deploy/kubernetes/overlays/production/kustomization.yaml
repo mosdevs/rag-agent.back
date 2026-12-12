@@ -1,0 +1,148 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: cra-production
+resources:
+- ../../base
+patches:
+- target:
+    kind: Namespace
+    name: cra-backend
+  patch: |
+    - op: replace
+      path: /metadata/name
+      value: cra-production
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-auth-config
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/production/auth-config
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-chat-config
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/production/chat-config
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-file-config
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/production/file-config
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-gateway-config
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/production/gateway-config
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-trust-bundle
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/production/trust-bundle
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-auth-tls
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/production/auth-tls
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-chat-tls
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/production/chat-tls
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-file-tls
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/production/file-tls
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-gateway-tls
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/production/gateway-tls
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-public-tls
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/production/public-tls
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-auth-migration
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/production/auth-migration
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-chat-migration
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/production/chat-migration
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-file-migration
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/production/file-migration
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-observability-config
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/production/observability-config
+- target:
+    group: external-secrets.io
+    version: v1
+    kind: ExternalSecret
+    name: cra-private-rag-tls
+  patch: |
+    - op: replace
+      path: /spec/dataFrom/0/extract/key
+      value: cra/production/private-rag-tls
