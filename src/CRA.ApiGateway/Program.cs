@@ -8,6 +8,8 @@ using Microsoft.Extensions.Options;
 using Yarp.ReverseProxy.Transforms;
 
 var builder = WebApplication.CreateBuilder(args);
+if (builder.Environment.IsDevelopment())
+    builder.Configuration.AddGatewayDocumentationRoutes();
 builder.Services.AddSharedApi();
 builder.Services.AddSharedObservability(builder.Configuration, "CRA.ApiGateway");
 builder.Services.AddOptions<GatewayOptions>().Bind(builder.Configuration.GetSection("Gateway"))
@@ -72,6 +74,15 @@ app.UseWebSockets();
 app.UseAuthentication();
 app.UseRateLimiter();
 app.UseAuthorization();
+if (app.Environment.IsDevelopment())
+{
+    app.UseSwaggerUI(options =>
+    {
+        options.SwaggerEndpoint("/docs/auth/openapi.json", "Auth v1");
+        options.SwaggerEndpoint("/docs/chat/openapi.json", "Chat v1");
+        options.SwaggerEndpoint("/docs/files/openapi.json", "Files v1");
+    });
+}
 app.MapHealthChecks("/live", new HealthCheckOptions { Predicate = _ => false });
 app.MapHealthChecks("/ready", new HealthCheckOptions { Predicate = registration => registration.Tags.Contains("ready") });
 app.MapReverseProxy();

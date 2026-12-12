@@ -64,6 +64,13 @@ public static class CustomMetrics
         "seconds",
         "Full RAG pipeline duration in seconds");
 
+    // This backend observes complete external SSE requests, not Python pipeline stages.
+    // Only a fixed outcome vocabulary is attached; prompts/owners/sessions are never labels.
+    public static readonly Counter<long> RagRequestsTotal = Meter.CreateCounter<long>(
+        "cra_rag_requests_total",
+        "{request}",
+        "External RAG streams by completion outcome");
+
     public static readonly Counter<long> RagTokensGenerated = Meter.CreateCounter<long>(
         "cra_rag_tokens_generated_total",
         "tokens",

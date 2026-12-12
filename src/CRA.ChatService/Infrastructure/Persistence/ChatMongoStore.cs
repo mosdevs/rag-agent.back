@@ -135,6 +135,7 @@ public sealed class UserStreamDocument
 
 public sealed class ChatOutboxDocument
 {
+    public string? TraceParent { get; set; }
     [BsonGuidRepresentation(GuidRepresentation.Standard)] public Guid Id { get; set; }
     [BsonGuidRepresentation(GuidRepresentation.Standard)] public Guid SessionId { get; set; }
     [BsonGuidRepresentation(GuidRepresentation.Standard)] public Guid UserId { get; set; }

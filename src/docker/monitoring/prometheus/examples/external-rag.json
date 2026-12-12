@@ -1,0 +1,6 @@
+[
+  {
+    "targets": ["python-rag.internal.example:9091"],
+    "labels": {"service_name": "external-python-rag"}
+  }
+]

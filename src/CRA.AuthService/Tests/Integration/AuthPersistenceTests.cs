@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -88,7 +89,8 @@ public sealed class AuthPersistenceTests(AuthPersistenceFixture fixture) : IClas
         var db = fixture.CreateDb();
         await using var dbScope = db.ConfigureAwait(true);
         Assert.False(db.Database.HasPendingModelChanges());
-        Assert.Single(await db.Database.GetAppliedMigrationsAsync().ConfigureAwait(true));
+        Assert.Equal(db.Database.GetMigrations(),
+            await db.Database.GetAppliedMigrationsAsync().ConfigureAwait(true));
         var phone = PhoneNumber.Create("09120000001");
         var user = await new RefreshTokenRepository(db).CreateSessionAsync(phone, Hasher.Hash(phone), Hash("migration"),
             Start, Start.AddDays(30), default).ConfigureAwait(true);
@@ -263,13 +265,25 @@ public sealed class AuthPersistenceTests(AuthPersistenceFixture fixture) : IClas
     [Fact]
     public async Task Outbox_retries_failed_delivery_with_stable_identity_then_marks_dispatched()
     {
+        using var listener = new ActivityListener
         {
+            ShouldListenTo = source => source.Name == "CRA.RagChatbot",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded
+        };
+        ActivitySource.AddActivityListener(listener);
+        ActivityTraceId originalTrace;
+        string? originalParent;
+        {
+            using var request = new Activity("registration-request").SetIdFormat(ActivityIdFormat.W3C).Start();
+            originalTrace = request.TraceId;
+            originalParent = request.Id;
             var db = fixture.CreateDb();
             await using var dbScope = db.ConfigureAwait(true);
             await db.OutboxMessages.ExecuteDeleteAsync().ConfigureAwait(true);
             var phone = PhoneNumber.Create("09120000009");
             await new RefreshTokenRepository(db).CreateSessionAsync(phone, Hasher.Hash(phone), Hash("outbox"),
                 Start, Start.AddDays(30), default).ConfigureAwait(true);
+            Assert.Equal(originalParent, (await db.OutboxMessages.SingleAsync().ConfigureAwait(true)).TraceParent);
         }
 
         var publisher = new RecordingPublisher();
@@ -291,6 +305,8 @@ public sealed class AuthPersistenceTests(AuthPersistenceFixture fixture) : IClas
         Assert.Equal(1, await dispatcher.DispatchBatchAsync(default).ConfigureAwait(true));
         Assert.Equal(0, await dispatcher.DispatchBatchAsync(default).ConfigureAwait(true));
         Assert.Equal(2, publisher.Messages.Count);
+        Assert.All(publisher.TraceIds, traceId => Assert.Equal(originalTrace, traceId));
+        Assert.Equal(2, publisher.TraceIds.Count);
         Assert.Equal(publisher.Messages[0], publisher.Messages[1]);
         Assert.Equal("auth.user.registered", publisher.RoutingKey);
         var check = fixture.CreateDb();
@@ -349,6 +365,7 @@ public sealed class AuthPersistenceTests(AuthPersistenceFixture fixture) : IClas
     {
         public bool Fail { get; set; } = true;
         public List<UserRegisteredV1> Messages { get; } = [];
+        public List<ActivityTraceId> TraceIds { get; } = [];
         public string? RoutingKey { get; private set; }
         public Task PublishAsync<TEvent>(TEvent @event, CancellationToken cancellationToken = default) where TEvent : class =>
             throw new InvalidOperationException("The routing key must be explicit.");
@@ -356,6 +373,7 @@ public sealed class AuthPersistenceTests(AuthPersistenceFixture fixture) : IClas
         public Task PublishAsync<TEvent>(TEvent @event, string routingKey, CancellationToken cancellationToken = default) where TEvent : class
         {
             Messages.Add(Assert.IsType<UserRegisteredV1>(@event));
+            TraceIds.Add(Activity.Current?.TraceId ?? default);
             RoutingKey = routingKey;
             return Fail ? Task.FromException(new HttpRequestException("simulated broker outage")) : Task.CompletedTask;
         }

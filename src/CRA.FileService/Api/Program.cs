@@ -35,6 +35,9 @@ builder.Services.Configure<ApiBehaviorOptions>(options => options.InvalidModelSt
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {
+    options.SwaggerDoc("public-v1", new() { Title = "CRA File Service public API", Version = "v1" });
+    options.DocInclusionPredicate((document, description) => document != "public-v1" ||
+        !(description.RelativePath ?? string.Empty).StartsWith("api/files/internal/", StringComparison.OrdinalIgnoreCase));
     options.SwaggerDoc("v1", new() { Title = "CRA File Service", Version = "v1" });
     options.AddSecurityDefinition("Bearer", new() { Type = Microsoft.OpenApi.Models.SecuritySchemeType.Http, Scheme = "bearer", BearerFormat = "JWT" });
     options.AddSecurityRequirement(new() { [new() { Reference = new() { Type = Microsoft.OpenApi.Models.ReferenceType.SecurityScheme, Id = "Bearer" } }] = [] });

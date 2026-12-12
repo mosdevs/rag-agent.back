@@ -4,6 +4,7 @@ using CRA.AuthService.Domain.Entities;
 using CRA.AuthService.Domain.Events;
 using CRA.AuthService.Domain.ValueObjects;
 using CRA.AuthService.Infrastructure.Messaging;
+using CRA.Shared.Observability.Tracing;
 using Microsoft.EntityFrameworkCore;
 
 namespace CRA.AuthService.Infrastructure.Persistence;
@@ -29,6 +30,7 @@ public sealed class RefreshTokenRepository(AuthDbContext db) : IRefreshTokenRepo
             {
                 Id = integrationEvent.MessageId,
                 OccurredAt = now,
+                TraceParent = DurableTraceContext.Capture(),
                 Payload = JsonSerializer.Serialize(integrationEvent)
             });
             user.ClearDomainEvents();

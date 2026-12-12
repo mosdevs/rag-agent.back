@@ -1,0 +1,58 @@
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+receivers:
+  otlp:
+    protocols:
+      grpc: {endpoint: 0.0.0.0:4317}
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 384
+    spike_limit_mib: 96
+  # Copy only the bounded service name; never promote all resource attributes.
+  transform/service:
+    metric_statements:
+      - context: datapoint
+        statements:
+          - set(datapoint.attributes["service_name"], resource.attributes["service.name"])
+  batch:
+    timeout: 5s
+    send_batch_size: 512
+    send_batch_max_size: 1024
+
+exporters:
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    # Gives stable names: http.server.request.duration -> http_server_request_duration.
+    # Native units remain seconds; don't append a second unit to cra_*_seconds names.
+    translation_strategy: UnderscoreEscapingWithoutSuffixes
+    metric_expiration: 2m
+    enable_open_metrics: true
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls: {insecure: true}
+    sending_queue: {enabled: true, queue_size: 256}
+    retry_on_failure: {enabled: true, max_elapsed_time: 30s}
+  # Basic verbosity emits counts only. Canonical JSON logs remain in container stdout.
+  # This acknowledges OTLP log ingestion without duplicating sensitive log attributes.
+  debug/logs:
+    verbosity: basic
+
+service:
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp/tempo]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, transform/service, batch]
+      exporters: [prometheus]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [debug/logs]

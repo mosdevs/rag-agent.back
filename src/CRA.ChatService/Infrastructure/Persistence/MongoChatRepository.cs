@@ -279,6 +279,7 @@ public sealed class MongoChatRepository(ChatMongoStore store) : ISessionReposito
         Version = document.Version,
         OccurredAt = now.UtcDateTime,
         NextAttemptAt = now.UtcDateTime,
-        CorrelationId = document.Id
+        CorrelationId = document.Id,
+        TraceParent = CRA.Shared.Observability.Tracing.DurableTraceContext.Capture()
     };
 }

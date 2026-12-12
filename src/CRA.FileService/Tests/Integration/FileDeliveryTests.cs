@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using CRA.FileService.Application.Commands;
 using CRA.FileService.Application.Interfaces;
@@ -9,6 +10,7 @@ using CRA.FileService.Infrastructure.Processing;
 using CRA.FileService.Infrastructure.Storage;
 using CRA.Shared.Kernel.Messaging;
 using CRA.Shared.Messaging.Contracts.Files;
+using CRA.Shared.Observability.Tracing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -25,6 +27,12 @@ public sealed class FileDeliveryTests(FileFixture fixture)
     [Fact]
     public async Task Upload_scan_extract_and_durable_publish_preserve_message_identity_through_broker_failure()
     {
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "CRA.RagChatbot",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded
+        };
+        ActivitySource.AddActivityListener(listener);
         var clock = new AdjustableClock(DateTimeOffset.UtcNow);
         var publisher = new ControlledPublisher();
         using var services = Services(clock, publisher);
@@ -36,13 +44,26 @@ public sealed class FileDeliveryTests(FileFixture fixture)
         var extractor = new DocumentTextExtractor(Options.Create(new DocumentExtractionOptions()));
         var text = "سند آزمایشی برای پردازش و بازیابی";
         using var bytes = new MemoryStream(Encoding.UTF8.GetBytes(text));
-        var result = await new UploadFileCommandHandler(repository, storage, extractor, clock)
-            .Handle(new UploadFileCommand(owner, "private-name.txt", "text/plain", bytes), default).ConfigureAwait(true);
+        FluentResults.Result<CRA.FileService.Application.Contracts.FileResponse> result;
+        ActivityTraceId originalTrace;
+        using (var request = new Activity("upload-request").SetIdFormat(ActivityIdFormat.W3C).Start())
+        {
+            originalTrace = request.TraceId;
+            result = await new UploadFileCommandHandler(repository, storage, extractor, clock)
+                .Handle(new UploadFileCommand(owner, "private-name.txt", "text/plain", bytes), default).ConfigureAwait(true);
+        }
         Assert.True(result.IsSuccess);
         var fileId = result.Value.Id;
         publisher.FailedFileId = fileId;
-        await new ProcessFileCommandHandler(repository, storage, extractor, new CleanScanner(), clock)
-            .Handle(new ProcessFileCommand(owner, fileId), default).ConfigureAwait(true);
+        var work = await db.Work.AsNoTracking().SingleAsync(x => x.FileId == fileId).ConfigureAwait(true);
+        Assert.NotNull(work.TraceParent);
+        using (var processing = DurableTraceContext.Start("files.process", work.TraceParent))
+        {
+            Assert.NotNull(processing);
+            Assert.Equal(originalTrace, processing.TraceId);
+            await new ProcessFileCommandHandler(repository, storage, extractor, new CleanScanner(), clock)
+                .Handle(new ProcessFileCommand(owner, fileId), default).ConfigureAwait(true);
+        }
         var extracted = (await repository.FindOwnedAsync(fileId, owner, default).ConfigureAwait(true))!;
         Assert.Equal(FileStatus.Extracted, extracted.Status);
         Assert.Equal(80, extracted.Progress);
@@ -69,6 +90,9 @@ public sealed class FileDeliveryTests(FileFixture fixture)
         Assert.Equal(2, attempts.Length);
         Assert.Equal(attempts[0].Payload, attempts[1].Payload);
         Assert.All(attempts, attempt => Assert.Equal("rag.document.ready", attempt.Route));
+        Assert.All(publisher.TraceIds.Where(attempt => attempt.Id == ready.Id),
+            attempt => Assert.Equal(originalTrace, attempt.TraceId));
+        Assert.Equal(2, publisher.TraceIds.Count(attempt => attempt.Id == ready.Id));
         var ingested = new DocumentIngestedV1(Guid.NewGuid(), fileId, owner, extracted.ExtractionVersion!.Value,
             extracted.ExtractedTextHash!, 3, clock.Now, fileId, ready.Id);
         await repository.ApplyIngestedAsync(ingested, clock.Now, default).ConfigureAwait(true);
@@ -224,6 +248,7 @@ public sealed class FileDeliveryTests(FileFixture fixture)
     {
         public Guid? FailedFileId { get; set; }
         public List<(Guid Id, string Route, string Payload)> Attempts { get; } = [];
+        public List<(Guid Id, ActivityTraceId TraceId)> TraceIds { get; } = [];
         public Task PublishAsync<TEvent>(TEvent @event, CancellationToken cancellationToken = default) where TEvent : class =>
             PublishAsync(@event, typeof(TEvent).Name, cancellationToken);
         public Task PublishAsync<TEvent>(TEvent @event, string routingKey, CancellationToken cancellationToken = default) where TEvent : class
@@ -231,6 +256,7 @@ public sealed class FileDeliveryTests(FileFixture fixture)
             var id = (Guid)typeof(TEvent).GetProperty("MessageId")!.GetValue(@event)!;
             var fileId = (Guid)typeof(TEvent).GetProperty("FileId")!.GetValue(@event)!;
             Attempts.Add((id, routingKey, System.Text.Json.JsonSerializer.Serialize(@event)));
+            TraceIds.Add((id, Activity.Current?.TraceId ?? default));
             if (fileId == FailedFileId) throw new IOException("Controlled unavailable broker.");
             return Task.CompletedTask;
         }

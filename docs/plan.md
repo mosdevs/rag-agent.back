@@ -361,45 +361,58 @@ Implementation notes (2026-12-12):
 
 ## Phase 7: Testing, Observability & Polish
 
+[ADR 0007](adr/0007-testing-and-observability.md) records the backend implementation and its acceptance boundaries. Existing service authority and external Python RAG ownership remain unchanged. Controlled providers and native test stores establish backend behavior; live deployment and model acceptance remain separate gates.
+
 ### 7.1 Integration & Contract Tests
-- [ ] Testcontainers-based integration tests for each service
-- [ ] Contract tests between services (Pact or similar)
-- [ ] End-to-end scenario tests:
-  - [ ] User registration → login → create session → send message → get response
-  - [ ] File upload → processing → attach to chat → RAG uses file content
-  - [ ] Session persistence across reconnections
+- [x] Retain service-owned xUnit/Testcontainers integration suites, with dedicated disposable PostgreSQL/MongoDB alternatives for hosts without Docker
+- [x] Add executable HTTP/event/SSE contracts and native MassTransit in-memory trace propagation; no additional Pact infrastructure or test-framework dependency
+- [x] Add cross-service acceptance suite using the actual Auth/Chat/File API entry points, Auth-issued JWTs, real SQL migrations, MongoDB transactions and GridFS
+- [x] Verify registration → login/refresh → session → Persian SignalR stream → committed answer
+- [x] Verify upload → quarantine → isolated extraction → durable content-reference delivery → authenticated extraction fetch/hash → acknowledgment-before-ready → attachment answer and foreign-owner denial → deletion
+- [x] Verify ordered history and request deduplication across reconnections; truncated external SSE never commits a partial assistant answer
+- [x] Add reproducible solution verification and strict TRX discovery/counter/individual-result validation
+- [ ] Run the same operational flows through the deployed Gateway/TLS, real broker/scanner and external Python private indexes/model
 
 ### 7.2 Observability
-- [ ] **Distributed Tracing**: Verify traces flow through Gateway → Services → RabbitMQ
-- [ ] **Metrics Dashboards**: Create Grafana dashboards for:
-  - [ ] Request latency (p50, p95, p99) per service
-  - [ ] Error rates
-  - [ ] SignalR connection count
-  - [ ] RAG pipeline latency (embedding + search + generation)
-  - [ ] Queue depths (RabbitMQ)
-  - [ ] GPU utilization (H200)
-- [ ] **Alerting**: Basic alerts for error rates, latency, disk space
-- [ ] **Logging**: Structured JSON logs with correlation IDs
+- [x] Use native MassTransit tracing/metrics; persist bounded optional W3C parent identity in Auth/File SQL outbox, File work and Chat Mongo outbox for retry/restart continuity
+- [x] Verify durable parent capture/restoration against real stores and native in-memory send/consume propagation
+- [x] Measure complete remote RAG SSE consumption with bounded completed/cancelled/incomplete outcomes
+- [x] Emit structured UTC JSON logs with correlation and trace/span scope; suppress unsafe native transport logs and exclude fault spans containing immutable private exception events
+- [x] Add private, pinned Collector/Prometheus/Tempo/Grafana Compose overlay and authenticated loopback Grafana with generated ignored secret
+- [x] Provision request latency percentiles, errors, native SignalR active connections, remote RAG duration/outcomes and RabbitMQ queue panels
+- [x] Add six tested local alert rules covering errors, latency, absent/down telemetry, queue backlog and actual filesystem capacity
+- [x] Validate native monitoring configurations, alert scenarios, dashboard PromQL and synthetic Collector → Prometheus/Tempo wire behavior
+- [ ] Verify live Gateway → service → RabbitMQ traces, actual queue metrics, SignalR series and Grafana UI in Docker
+- [ ] Connect trusted external Python stage, DCGM GPU and node filesystem exporters; empty targets do not claim stage/GPU/disk coverage
+- [ ] Configure approved notification receivers and verify outbound alert delivery
 
 ### 7.3 Performance Tuning
-- [ ] pgvector HNSW index tuning (m, ef_construction)
-- [ ] Connection pooling (PostgreSQL, MongoDB, RabbitMQ)
-- [ ] vLLM batching and concurrency settings
-- [ ] SignalR scale-out (Redis backplane if multi-instance)
+- [x] Review existing PostgreSQL/MongoDB/broker pool lifetimes, timeouts and bounded concurrency; document per-replica capacity budgeting
+- [x] Preserve one Chat replica until a tested SignalR backplane/topology is supplied; Redis provisioning alone does not establish scale-out
+- [ ] Measure representative deployment load and saturation before changing pool/concurrency limits
+- [ ] Tune external Python retrieval indexes, model batching and GPU concurrency with measured evidence; the unused .NET RAG scaffold owns no live HNSW/vLLM configuration
+- [ ] Implement and validate SignalR multi-instance topology when scale-out is required
 
 ### 7.4 Security Hardening
-- [ ] Input validation on all endpoints
-- [ ] Rate limiting enforcement
-- [ ] File upload validation (magic bytes, size, type)
-- [ ] JWT token validation (clock skew, audience, issuer)
-- [ ] CORS policy restriction
-- [ ] Secrets management (no secrets in code/config)
+- [x] Verify endpoint validation, ownership and foreign-attachment denial through service and cross-service suites
+- [x] Verify distributed per-phone Auth limits and per-instance Gateway/File limits; document their different scopes
+- [x] Verify upload signatures, streamed size/type limits, quarantine, scanner failure and extraction bounds
+- [x] Verify RS256 signature/algorithm, issuer/audience, lifetime/skew and claims checks; OTP/refresh replay and race behavior
+- [x] Verify restricted CORS, forwarded-header trust, sanitized telemetry and query-credential handling
+- [x] Keep generated secrets outside Git and monitoring endpoints private; preserve explicit external/provider security prerequisites
 
 ### 7.5 Documentation
-- [ ] API documentation (Swagger UI accessible via Gateway)
-- [ ] Architecture decision records (ADRs)
-- [ ] Runbook for common operations
-- [ ] Deployment guide
+- [x] Add Development-only Gateway Swagger UI with exact GET proxies to Auth/Chat/public File documents; exclude internal File operations from its public spec
+- [x] Record accepted backend decisions in ADR 0007 and update Architecture
+- [x] Add verification, deployment/migration order, readiness, recovery, security-evidence and monitoring runbooks
+- [x] Preserve existing deployment guide and explicitly record live deployment/external acceptance gates
+
+Implementation notes (2026-12-12):
+- No Python changes, provider/framework upgrades, production deployment or measured performance improvement are claimed. The obsolete MassTransit instrumentation adapter is removed in favor of the installed native source/meter.
+- Auth/File SQL changes are additive nullable 55-character TraceParent columns; apply migrations before new binaries. Legacy pending work remains deliverable without context. Chat's diagnostic field is optional. No event payload/business contract is changed.
+- Backend verification results: The pinned-SDK solution restore/build and formatting verification passed with zero build warnings/errors. All **499/499** tests passed across seven suites: Auth **98**, Chat **90**, File **147**, dataset preparation **68**, Gateway **55**, shared observability **38**, cross-service acceptance **3**. TRX suite discovery, counters and all individual results were validated; zero failed/skipped. Real disposable PostgreSQL 18.7 and MongoDB 7.0.50 replica-set stores supported persistence/acceptance checks. Auth/File model parity and idempotent deployment SQL generation passed. Shell/Python syntax and git diff --check passed.
+- Monitoring native configuration checks, six alert scenarios, 14 dashboard PromQL queries, secret/nonoverwrite checks and synthetic OTLP metric/trace readback passed. Docker socket access remains unavailable; image build/startup, live broker/scanner/Grafana, outbound alerts and actual external Python/model/index/GPU acceptance remain pending.
+- Use the [operations runbook](../src/operations/README.md), [acceptance suite](../src/CRA.IntegrationTests/README.md), [monitoring runbook](../src/docker/monitoring/README.md) and [ADR 0007](adr/0007-testing-and-observability.md) for evidence and remaining gates.
 
 ---
 
@@ -441,6 +454,7 @@ Implementation notes (2026-12-12):
 | Gateway boundary, HTTP policies and local stack | Route exemptions, private operations, retry/trust/versioning and external RAG deployment | ☑ Backend resolved; live stack pending | [ADR 0005](adr/0005-gateway-and-local-integration.md) |
 | CRA dataset ingestion | Offline preparation, corpus scope and external generation publication | ☑ Backend preparation/design resolved; real corpus/import pending | [ADR 0006](adr/0006-cra-dataset-preparation.md): initial reviewed bulk preparation; external incremental execution and corpus acceptance remain gated |
 | RAG service ownership | New .NET service vs existing external Python service | ☑ Resolved | [ADR 0004](adr/0004-external-python-rag-integration.md): existing Python owns RAG; backend-only HTTP/event integration |
+| Backend testing and operational telemetry | Durable parent identity, native instrumentation, private monitoring and acceptance boundaries | ☑ Backend resolved; live acceptance pending | [ADR 0007](adr/0007-testing-and-observability.md): controlled cross-service acceptance, additive trace metadata, bounded metrics and explicit runtime/provider gates |
 | Persian text normalization | Hazm, custom, none | ☐ Pending | |
 | Reranker model | BGE-Reranker-v2-M3, none | ☐ Pending | |
 | Deployment target | K8s (Aspire → K8s), Azure Container Apps, VMs | ☐ Pending | |
@@ -459,7 +473,7 @@ Phase 3: File Service              [x] [x] [x] [x] [x]  5/5
 Phase 4: External RAG (backend)    [x] [x] [x] [x] [x]  5/5; external prerequisites pending
 Phase 5: API Gateway & Integration [x] [x] [x] [ ]      3/4; Compose assets complete, live stack/external acceptance pending
 Phase 6: CRA Dataset Preparation   [x] [ ] [ ]         1/3; local preparation complete, incremental design recorded; real corpus/import/quality pending
-Phase 7: Testing & Observability   [ ] [ ] [ ] [ ] [ ]  0/5
+Phase 7: Testing & Observability   [x] [ ] [ ] [x] [x]  3/5; backend tests/security/docs complete; live monitoring, measured tuning and external acceptance pending
 Phase 8: Deployment Preparation    [ ] [ ] [ ] [ ]      0/4
 ```
 

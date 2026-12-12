@@ -149,6 +149,10 @@ namespace CRA.FileService.Infrastructure.Persistence.Migrations
                     b.Property<bool>("Quarantined")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("TraceParent")
+                        .HasMaxLength(55)
+                        .HasColumnType("character varying(55)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("DispatchedAt", "Quarantined", "NextAttemptAt");
@@ -187,6 +191,10 @@ namespace CRA.FileService.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTimeOffset>("NextAttemptAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("TraceParent")
+                        .HasMaxLength(55)
+                        .HasColumnType("character varying(55)");
 
                     b.HasKey("FileId");
 

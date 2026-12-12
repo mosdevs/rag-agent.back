@@ -1,0 +1,59 @@
+groups:
+  - name: cra-backend
+    rules:
+      - alert: CraHttpErrorRate
+        expr: |
+          (sum by (service_name) (rate(http_server_request_duration_count{http_response_status_code=~"5.."}[5m]))
+          / clamp_min(sum by (service_name) (rate(http_server_request_duration_count[5m])), 0.001)) > 0.05
+          and on (service_name) sum by (service_name) (increase(http_server_request_duration_count[5m])) >= 20
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: 'HTTP 5xx exceeds 5% for {{ $labels.service_name }}'
+          description: 'At least 20 requests in 5 minutes. Check the backend dashboard and correlated traces; do not log request bodies.'
+      - alert: CraHttpLatency
+        # Streaming endpoints need a separate budget; long answers are not slow REST requests.
+        expr: |
+          histogram_quantile(0.95, sum by (service_name, le) (rate(http_server_request_duration_bucket{http_route!~"/hubs/.*|/api/rag/ask"}[5m]))) > 2
+          and on (service_name) sum by (service_name) (increase(http_server_request_duration_count{http_route!~"/hubs/.*|/api/rag/ask"}[5m])) >= 20
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: 'HTTP p95 exceeds 2 seconds for {{ $labels.service_name }}'
+          description: 'Excludes known streaming routes. Inspect store readiness, pool saturation and traces before adjusting timeouts.'
+      - alert: CraTelemetryTargetDown
+        expr: up{job=~"otel-collector|rabbitmq|node-exporter|dcgm|external-rag"} == 0
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Monitoring target is down: {{ $labels.job }}'
+          description: 'Inspect target connectivity and exporter readiness. Empty optional target files create no target-down alert.'
+      - alert: CraServiceTelemetryMissing
+        expr: |
+          absent(http_server_request_duration_count{service_name="CRA.ApiGateway"})
+          or absent(http_server_request_duration_count{service_name="CRA.AuthService"})
+          or absent(http_server_request_duration_count{service_name="CRA.ChatService"})
+          or absent(http_server_request_duration_count{service_name="CRA.FileService"})
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: 'HTTP telemetry missing for {{ $labels.service_name }}'
+          description: 'Call /health or /ready to produce traffic, then inspect OTLP export and collector logs. This is a telemetry signal, not a service health proof.'
+      - alert: CraRabbitQueueBacklog
+        expr: sum(rabbitmq_queue_messages_ready) > 1000
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: 'RabbitMQ has over 1000 ready messages'
+          description: 'Inspect consumer health and retry/quarantine queues; preserve durable outbox/inbox identities during recovery.'
+      - alert: CraDiskSpaceLow
+        # Requires a real node-exporter target; never interpret the collector container as the host.
+        expr: |
+          (node_filesystem_avail_bytes{job="node-exporter",fstype!~"tmpfs|overlay|squashfs"}
+          / node_filesystem_size_bytes{job="node-exporter",fstype!~"tmpfs|overlay|squashfs"}) < 0.10
+          and on (instance, device, mountpoint) node_filesystem_readonly{job="node-exporter"} == 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Less than 10% disk free on {{ $labels.instance }} {{ $labels.mountpoint }}'
+          description: 'Inspect volume use and retention. Never remove authoritative store volumes to clear an alert.'

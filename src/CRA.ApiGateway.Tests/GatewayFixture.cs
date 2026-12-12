@@ -164,10 +164,12 @@ public sealed record ForwardedRequest(string Service, string Method, string Path
 public sealed class GatewayApiFactory(GatewayFixture fixture, IReadOnlyDictionary<string, string?>? overrides = null)
     : WebApplicationFactory<Program>
 {
+    public string EnvironmentName { get; init; } = "Production";
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
-        builder.UseEnvironment("Production");
+        builder.UseEnvironment(EnvironmentName);
         builder.UseContentRoot(FindGatewayRoot());
         builder.ConfigureAppConfiguration((_, configuration) =>
         {

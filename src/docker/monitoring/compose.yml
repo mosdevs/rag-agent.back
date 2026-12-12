@@ -1,0 +1,94 @@
+# Overlay with src/docker/compose.yml as the FIRST file; paths resolve from src/docker.
+x-telemetry: &telemetry
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+  OTEL_METRIC_EXPORT_INTERVAL: "15000"
+
+x-monitor: &monitor
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 128
+  mem_limit: 512m
+  cpus: 1
+  networks: [monitoring]
+
+services:
+  auth-service:
+    environment: *telemetry
+  chat-service:
+    environment: *telemetry
+  file-service:
+    environment: *telemetry
+  gateway:
+    environment: *telemetry
+
+  rabbitmq:
+    volumes:
+      - ./monitoring/rabbitmq-enabled-plugins:/etc/rabbitmq/enabled_plugins:ro
+
+  otel-collector:
+    <<: *monitor
+    image: otel/opentelemetry-collector-contrib:0.140.1@sha256:5901567d6f684547bafee53f02403869b5655e13a4e0af65aa6ae9f6301075d9
+    command: [--config=/etc/otelcol/config.yml]
+    volumes: [./monitoring/collector.yml:/etc/otelcol/config.yml:ro]
+    networks: [backend, monitoring]
+    depends_on: [tempo]
+
+  prometheus:
+    <<: *monitor
+    image: prom/prometheus:v3.8.1@sha256:2b6f734e372c1b4717008f7d0a0152316aedd4d13ae17ef1e3268dbfaf68041b
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=2GB
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - ./monitoring/prometheus/targets:/etc/prometheus/targets:ro
+      - monitoring_prometheus:/prometheus
+    networks: [backend, monitoring]
+    depends_on: [otel-collector]
+
+  tempo:
+    <<: *monitor
+    image: grafana/tempo:2.9.0@sha256:65a5789759435f1ef696f1953258b9bbdb18eb571d5ce711ff812d2e128288a4
+    command: [--config.file=/etc/tempo.yml]
+    volumes:
+      - ./monitoring/tempo.yml:/etc/tempo.yml:ro
+      - monitoring_tempo:/var/tempo
+
+  grafana:
+    <<: *monitor
+    image: grafana/grafana:12.3.1@sha256:2175aaa91c96733d86d31cf270d5310b278654b03f5718c59de12a865380a31f
+    ports: [127.0.0.1:3000:3000]
+    environment:
+      GF_SECURITY_ADMIN_USER: cra-admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_LOG_MODE: console
+      GF_LOG_CONSOLE_FORMAT: json
+    secrets: [grafana_admin_password]
+    tmpfs: [/tmp:rw,noexec,nosuid,size=64m,mode=1777]
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - monitoring_grafana:/var/lib/grafana
+    depends_on: [prometheus, tempo]
+
+volumes:
+  monitoring_prometheus:
+  monitoring_tempo:
+  monitoring_grafana:
+
+networks:
+  monitoring: {internal: true}
+
+secrets:
+  grafana_admin_password: {file: '${CRA_SECRET_DIRECTORY:-../.docker/secrets}/grafana_admin_password'}

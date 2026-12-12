@@ -1,5 +1,6 @@
 using CRA.ChatService.Infrastructure.Persistence;
 using CRA.Shared.Kernel.Messaging;
+using CRA.Shared.Observability.Tracing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -50,6 +51,7 @@ public sealed partial class ChatOutboxDispatcher(IServiceScopeFactory scopeFacto
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
         foreach (var document in batch)
         {
+            using var activity = DurableTraceContext.Start("chat.outbox.dispatch", document.TraceParent);
             try
             {
                 var notification = ChatChangedV1.FromOutbox(document);

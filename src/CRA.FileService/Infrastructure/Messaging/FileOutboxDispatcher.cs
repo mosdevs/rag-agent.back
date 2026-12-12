@@ -3,6 +3,7 @@ using CRA.FileService.Application.Interfaces;
 using System.Text.Json;
 using CRA.FileService.Infrastructure.Persistence;
 using CRA.Shared.Kernel.Messaging;
+using CRA.Shared.Observability.Tracing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -48,6 +49,7 @@ public sealed partial class FileOutboxDispatcher(IServiceScopeFactory scopeFacto
         var count = 0;
         foreach (var row in rows)
         {
+            using var activity = DurableTraceContext.Start("files.outbox.dispatch", row.TraceParent);
             try
             {
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

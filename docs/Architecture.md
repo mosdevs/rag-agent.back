@@ -419,6 +419,12 @@ POST /api/rag/ask
 
 ---
 
+## Testing and operational observability
+
+**Accepted Phase 7 update (2026-12-12):** [ADR 0007](adr/0007-testing-and-observability.md) preserves the service layers and external Python RAG boundary. The backend adds actual Auth/Chat/File cross-service acceptance scenarios, optional persisted W3C trace parents across durable work/outboxes, native MassTransit/SignalR telemetry, bounded remote SSE latency/outcomes, UTC JSON logs, Development-only Gateway Swagger with a public File spec, and an optional private Collector/Prometheus/Tempo/Grafana overlay. See [verification and operations](../src/operations/README.md), [acceptance suite](../src/CRA.IntegrationTests/README.md) and [monitoring runbook](../src/docker/monitoring/README.md). Additive Auth/File trace migrations precede new binaries. Native messaging fault spans containing immutable exception bodies are omitted for privacy; sanitized worker logs and failure metrics remain. No domain/data authority, Python/model code, tenancy or retention decision changes. Live broker/container/Grafana/external model acceptance and measured scale/performance remain explicit gates.
+
+---
+
 ## Project Structure
 
 ```

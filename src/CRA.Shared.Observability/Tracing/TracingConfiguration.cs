@@ -62,7 +62,9 @@ public static class TracingConfiguration
                 options.SetDbStatementForText = false;
                 options.SetDbStatementForStoredProcedure = false;
             })
-            .AddMassTransitInstrumentation()
+            // MassTransit 8 publishes native ActivitySource spans; the old diagnostic
+            // adapter targets earlier versions and must not create duplicate spans.
+            .AddSource("MassTransit")
             .AddSource(ActivitySource.Name)
             .AddProcessor(new HttpPrivacyProcessor())
             .AddOtlpExporter();

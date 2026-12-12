@@ -1,4 +1,5 @@
 using CRA.FileService.Domain.Entities;
+using CRA.Shared.Observability.Tracing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 
@@ -36,6 +37,7 @@ public sealed class FileDbContext(DbContextOptions<FileDbContext> options) : DbC
         modelBuilder.Entity<FileWork>(entity =>
         {
             entity.ToTable("Work");
+            entity.Property(x => x.TraceParent).HasMaxLength(DurableTraceContext.MaxLength);
             entity.HasKey(x => x.FileId);
             entity.HasOne<UploadedFile>().WithOne().HasForeignKey<FileWork>(x => x.FileId).OnDelete(DeleteBehavior.Cascade);
             entity.HasIndex(x => new { x.NextAttemptAt, x.LeaseUntil });
@@ -45,6 +47,7 @@ public sealed class FileDbContext(DbContextOptions<FileDbContext> options) : DbC
         modelBuilder.Entity<FileOutboxEntry>(entity =>
         {
             entity.ToTable("Outbox");
+            entity.Property(x => x.TraceParent).HasMaxLength(DurableTraceContext.MaxLength);
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Kind).HasMaxLength(60).IsRequired();
             entity.Property(x => x.Payload).HasColumnType("jsonb").IsRequired();
@@ -60,6 +63,7 @@ public sealed class FileDbContext(DbContextOptions<FileDbContext> options) : DbC
 
 public sealed class FileWork
 {
+    public string? TraceParent { get; set; }
     public Guid FileId { get; set; }
     public Guid? LeaseId { get; set; }
     public DateTimeOffset? LeaseUntil { get; set; }
@@ -74,6 +78,7 @@ public sealed class FileWork
 
 public sealed class FileOutboxEntry
 {
+    public string? TraceParent { get; set; }
     public Guid Id { get; set; }
     public Guid FileId { get; set; }
     public string Kind { get; set; } = string.Empty;

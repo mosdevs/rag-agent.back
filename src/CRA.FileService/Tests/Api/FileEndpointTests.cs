@@ -15,6 +15,8 @@ namespace CRA.FileService.Tests.Api;
 [Collection(FileCollection.Name)]
 public sealed class FileEndpointTests(FileFixture fixture)
 {
+    private static readonly string[] PublicRoutes = ["/api/files", "/api/files/upload", "/api/files/{id}", "/api/files/{id}/download"];
+
     private static MultipartFormDataContent Upload(string content, string name = "گزارش.txt", string mimeType = "text/plain")
     {
         var body = new MultipartFormDataContent();
@@ -211,6 +213,19 @@ public sealed class FileEndpointTests(FileFixture fixture)
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
         using var hidden = await service.GetAsync(path).ConfigureAwait(true);
         Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+    }
+
+    [Fact]
+    public async Task Public_openapi_excludes_internal_service_operations()
+    {
+        var factory = new FileApiFactory(fixture);
+        await using var factoryLifetime = factory.ConfigureAwait(true);
+        using var client = factory.CreateHttpsClient();
+        using var response = await client.GetAsync("/swagger/public-v1/swagger.json").ConfigureAwait(true);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync().ConfigureAwait(true));
+        var paths = document.RootElement.GetProperty("paths").EnumerateObject().Select(path => path.Name).Order().ToArray();
+        Assert.Equal(PublicRoutes.Order(), paths);
     }
 
     [Fact]

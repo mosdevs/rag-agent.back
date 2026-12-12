@@ -34,7 +34,17 @@ public static class DependencyInjection
         // Add OpenTelemetry logging
         services.AddLogging(loggingBuilder =>
         {
-            loggingBuilder.AddJsonConsole(options => options.IncludeScopes = true);
+            // Native transport errors can include remote bodies and message payloads.
+            // Service outbox workers emit sanitized operational failures instead.
+            loggingBuilder.AddFilter("MassTransit", LogLevel.None);
+            loggingBuilder.Configure(options => options.ActivityTrackingOptions =
+                ActivityTrackingOptions.TraceId | ActivityTrackingOptions.SpanId | ActivityTrackingOptions.ParentId);
+            loggingBuilder.AddJsonConsole(options =>
+            {
+                options.IncludeScopes = true;
+                options.UseUtcTimestamp = true;
+                options.TimestampFormat = "O";
+            });
             loggingBuilder.AddOpenTelemetry(options =>
             {
                 options.IncludeScopes = true;
@@ -60,7 +70,15 @@ public static class DependencyInjection
                     .AddHttpClientInstrumentation()
                     .AddRuntimeInstrumentation()
                     .AddProcessInstrumentation()
-                    .AddMeter(CustomMetrics.MeterName)
+                    .AddMeter(CustomMetrics.MeterName, "MassTransit", "Microsoft.AspNetCore.Http.Connections")
+                    .AddView("http.server.request.duration", new ExplicitBucketHistogramConfiguration
+                    {
+                        Boundaries = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60]
+                    })
+                    .AddView("cra_rag_pipeline_duration_seconds", new ExplicitBucketHistogramConfiguration
+                    {
+                        Boundaries = [0.1, 0.5, 1, 2.5, 5, 10, 30, 60, 120]
+                    })
                     .AddOtlpExporter();
             })
             .WithTracing(tracing =>

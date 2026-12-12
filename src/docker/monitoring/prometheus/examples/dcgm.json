@@ -1,0 +1,6 @@
+[
+  {
+    "targets": ["gpu-node.internal.example:9400"],
+    "labels": {"environment": "local"}
+  }
+]

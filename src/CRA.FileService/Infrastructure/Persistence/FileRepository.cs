@@ -5,6 +5,7 @@ using CRA.FileService.Application.Contracts;
 using CRA.FileService.Application.Validators;
 using CRA.FileService.Domain.Entities;
 using CRA.FileService.Infrastructure.Messaging;
+using CRA.Shared.Observability.Tracing;
 using Microsoft.EntityFrameworkCore;
 
 namespace CRA.FileService.Infrastructure.Persistence;
@@ -16,7 +17,7 @@ public sealed class FileRepository(FileDbContext db) : IFileRepository
     {
         ArgumentNullException.ThrowIfNull(file);
         db.Files.Add(file);
-        db.Work.Add(new FileWork { FileId = file.Id, NextAttemptAt = file.CreatedAt });
+        db.Work.Add(new FileWork { FileId = file.Id, NextAttemptAt = file.CreatedAt, TraceParent = DurableTraceContext.Capture() });
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         db.ChangeTracker.Clear();
     }
@@ -197,6 +198,7 @@ public sealed class FileRepository(FileDbContext db) : IFileRepository
             Kind = kind,
             Payload = JsonSerializer.Serialize(payload),
             OccurredAt = now,
+            TraceParent = DurableTraceContext.Capture(),
             NextAttemptAt = now
         });
     }

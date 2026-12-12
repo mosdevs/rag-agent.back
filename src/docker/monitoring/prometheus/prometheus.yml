@@ -1,0 +1,21 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files: [/etc/prometheus/alerts.yml]
+
+scrape_configs:
+  - job_name: otel-collector
+    static_configs: [{targets: [otel-collector:8889]}]
+  # Aggregate metrics avoid a time series for every queue/resource identifier.
+  - job_name: rabbitmq
+    static_configs: [{targets: [rabbitmq:15692]}]
+  - job_name: prometheus
+    static_configs: [{targets: [localhost:9090]}]
+  # Empty by default. Supply trusted reachable exporters and explicit scrape labels.
+  - job_name: external-rag
+    file_sd_configs: [{files: [/etc/prometheus/targets/external-rag.json]}]
+  - job_name: node-exporter
+    file_sd_configs: [{files: [/etc/prometheus/targets/node-exporter.json]}]
+  - job_name: dcgm
+    file_sd_configs: [{files: [/etc/prometheus/targets/dcgm.json]}]

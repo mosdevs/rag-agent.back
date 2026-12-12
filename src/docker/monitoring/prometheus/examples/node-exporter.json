@@ -1,0 +1,6 @@
+[
+  {
+    "targets": ["store-host.internal.example:9100"],
+    "labels": {"environment": "local"}
+  }
+]

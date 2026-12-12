@@ -1,0 +1,79 @@
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+tests:
+  - name: sustained HTTP errors
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_count{service_name="test",http_response_status_code="200"}'
+        values: '0+90x15'
+      - series: 'http_server_request_duration_count{service_name="test",http_response_status_code="503"}'
+        values: '0+10x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: CraHttpErrorRate
+        exp_alerts:
+          - exp_labels: {service_name: test, severity: warning}
+            exp_annotations:
+              summary: HTTP 5xx exceeds 5% for test
+              description: At least 20 requests in 5 minutes. Check the backend dashboard and correlated traces; do not log request bodies.
+  - name: low request volume suppresses ratio noise
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_count{service_name="test",http_response_status_code="503"}'
+        values: '0+1x15'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: CraHttpErrorRate
+        exp_alerts: []
+  - name: streaming does not trigger REST latency alert
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_count{service_name="test",http_route="/api/rag/ask"}'
+        values: '0+100x20'
+      - series: 'http_server_request_duration_bucket{service_name="test",http_route="/api/rag/ask",le="10"}'
+        values: '0+90x20'
+      - series: 'http_server_request_duration_bucket{service_name="test",http_route="/api/rag/ask",le="+Inf"}'
+        values: '0+100x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CraHttpLatency
+        exp_alerts: []
+  - name: slow REST requests trigger latency alert
+    interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_count{service_name="test",http_route="/api/auth/profile"}'
+        values: '0+100x20'
+      - series: 'http_server_request_duration_bucket{service_name="test",http_route="/api/auth/profile",le="10"}'
+        values: '0+100x20'
+      - series: 'http_server_request_duration_bucket{service_name="test",http_route="/api/auth/profile",le="+Inf"}'
+        values: '0+100x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CraHttpLatency
+        exp_alerts:
+          - exp_labels: {service_name: test, severity: warning}
+            exp_annotations:
+              summary: HTTP p95 exceeds 2 seconds for test
+              description: Excludes known streaming routes. Inspect store readiness, pool saturation and traces before adjusting timeouts.
+  - name: actual store disk free with writable filesystem
+    interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{job="node-exporter",instance="store:9100",device="/dev/sda1",mountpoint="/data",fstype="ext4"}'
+        values: '5+0x15'
+      - series: 'node_filesystem_size_bytes{job="node-exporter",instance="store:9100",device="/dev/sda1",mountpoint="/data",fstype="ext4"}'
+        values: '100+0x15'
+      - series: 'node_filesystem_readonly{job="node-exporter",instance="store:9100",device="/dev/sda1",mountpoint="/data",fstype="ext4"}'
+        values: '0+0x15'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: CraDiskSpaceLow
+        exp_alerts:
+          - exp_labels: {job: node-exporter, instance: 'store:9100', device: /dev/sda1, mountpoint: /data, fstype: ext4, severity: warning}
+            exp_annotations:
+              summary: Less than 10% disk free on store:9100 /data
+              description: Inspect volume use and retention. Never remove authoritative store volumes to clear an alert.
+  - name: missing optional exporters are not zero free space
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CraDiskSpaceLow
+        exp_alerts: []

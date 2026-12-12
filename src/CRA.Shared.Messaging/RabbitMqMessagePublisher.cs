@@ -80,7 +80,11 @@ public sealed partial class RabbitMqMessagePublisher : IMessagePublisher
         }
         catch (Exception ex)
         {
-            PublishFailed(_logger, ex, typeof(TEvent).Name, routingKey);
+            if (_logger.IsEnabled(LogLevel.Error))
+            {
+                var failureType = ex.GetType().Name;
+                PublishFailed(_logger, typeof(TEvent).Name, routingKey, failureType);
+            }
             throw;
         }
     }
@@ -91,8 +95,8 @@ public sealed partial class RabbitMqMessagePublisher : IMessagePublisher
     [LoggerMessage(Level = LogLevel.Information, Message = "Published event {EventType} with routing key {RoutingKey}")]
     private static partial void PublishedEvent(ILogger logger, string eventType, string routingKey);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Failed to publish event {EventType} with routing key {RoutingKey}")]
-    private static partial void PublishFailed(ILogger logger, Exception exception, string eventType, string routingKey);
+    [LoggerMessage(Level = LogLevel.Error, Message = "Failed to publish event {EventType} with routing key {RoutingKey}; failure type {FailureType}")]
+    private static partial void PublishFailed(ILogger logger, string eventType, string routingKey, string failureType);
 
     private static string GetRoutingKey<TEvent>()
         where TEvent : class

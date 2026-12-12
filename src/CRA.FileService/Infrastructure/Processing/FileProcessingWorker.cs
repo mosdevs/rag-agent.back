@@ -2,6 +2,7 @@ using CRA.FileService.Application.Commands;
 using CRA.FileService.Application.Interfaces;
 using CRA.FileService.Domain.Entities;
 using CRA.FileService.Infrastructure.Persistence;
+using CRA.Shared.Observability.Tracing;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -37,9 +38,10 @@ public sealed partial class FileProcessingWorker(IServiceScopeFactory scopeFacto
                              where file.Status == FileStatus.Processing && work.NextAttemptAt <= now &&
                                  (work.LeaseUntil == null || work.LeaseUntil < now)
                              orderby work.NextAttemptAt, file.Id
-                             select new { file.Id, file.UserId }).Take(5).ToListAsync(cancellationToken).ConfigureAwait(false);
+                             select new { file.Id, file.UserId, work.TraceParent }).Take(5).ToListAsync(cancellationToken).ConfigureAwait(false);
         foreach (var item in pending)
         {
+            using var activity = DurableTraceContext.Start("files.process", item.TraceParent);
             // Separate contexts per use case, with a durable lease inside the handler rather than a long SQL transaction.
             using var processingScope = scopeFactory.CreateScope();
             await processingScope.ServiceProvider.GetRequiredService<ISender>()

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using CRA.AuthService.Infrastructure.Persistence;
 using CRA.Shared.Kernel.Messaging;
+using CRA.Shared.Observability.Tracing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -59,6 +60,7 @@ public sealed partial class OutboxDispatcher(IServiceScopeFactory scopeFactory, 
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
         foreach (var message in batch)
         {
+            using var activity = DurableTraceContext.Start("auth.outbox.dispatch", message.TraceParent);
             var notification = JsonSerializer.Deserialize<UserRegisteredV1>(message.Payload)
                 ?? throw new InvalidOperationException("Invalid auth outbox payload.");
             await publisher.PublishAsync(notification, "auth.user.registered", deadline.Token).ConfigureAwait(false);

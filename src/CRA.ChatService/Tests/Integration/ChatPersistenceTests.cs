@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using CRA.ChatService.Application.Interfaces;
 using CRA.ChatService.Domain.Entities;
 using CRA.ChatService.Infrastructure.Messaging;
@@ -177,12 +178,25 @@ public sealed class ChatPersistenceTests(ChatFixture fixture)
     [Fact]
     public async Task Outbox_retries_broker_failure_with_stable_identity_and_commits_projection_once()
     {
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "CRA.RagChatbot",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded
+        };
+        ActivitySource.AddActivityListener(listener);
         var isolated = await IsolatedStore.CreateAsync(fixture).ConfigureAwait(true);
         await using var isolatedScope = isolated.ConfigureAwait(true);
         var store = isolated.Store;
         var now = DateTimeOffset.UtcNow;
         var session = Session.Create(Guid.NewGuid(), Guid.NewGuid(), "outbox", now);
-        await new MongoChatRepository(store).CreateAsync(session, default).ConfigureAwait(true);
+        ActivityTraceId originalTrace;
+        using (var request = new Activity("create-session-request").SetIdFormat(ActivityIdFormat.W3C).Start())
+        {
+            originalTrace = request.TraceId;
+            await new MongoChatRepository(store).CreateAsync(session, default).ConfigureAwait(true);
+            var stored = await store.Outbox.Find(item => item.SessionId == session.Id).SingleAsync().ConfigureAwait(true);
+            Assert.Equal(request.Id, stored.TraceParent);
+        }
         var clock = new MutableTimeProvider(now.AddSeconds(1));
         var publisher = new RecordingPublisher { Fail = true };
         var services = new ServiceCollection();
@@ -219,6 +233,8 @@ public sealed class ChatPersistenceTests(ChatFixture fixture)
             .ConfigureAwait(true);
         Assert.Equal(1, await dispatcher.DispatchBatchAsync(default).ConfigureAwait(true));
         Assert.Equal(11, publisher.Messages.Count);
+        Assert.Equal(11, publisher.TraceIds.Count);
+        Assert.All(publisher.TraceIds, traceId => Assert.Equal(originalTrace, traceId));
         Assert.All(publisher.Messages, message => Assert.Equal(publisher.Messages[0], message));
         Assert.Equal("chat.session.created", publisher.RoutingKeys[^1]);
         Assert.NotNull((await store.Outbox.Find(item => item.Id == failed.Id).SingleAsync().ConfigureAwait(true)).DispatchedAt);
@@ -254,12 +270,14 @@ public sealed class ChatPersistenceTests(ChatFixture fixture)
     {
         internal bool Fail { get; set; }
         internal List<ChatChangedV1> Messages { get; } = [];
+        internal List<ActivityTraceId> TraceIds { get; } = [];
         internal List<string> RoutingKeys { get; } = [];
         public Task PublishAsync<TEvent>(TEvent @event, CancellationToken cancellationToken = default) where TEvent : class =>
             PublishAsync(@event, string.Empty, cancellationToken);
         public Task PublishAsync<TEvent>(TEvent @event, string routingKey, CancellationToken cancellationToken = default) where TEvent : class
         {
             Messages.Add(Assert.IsType<ChatChangedV1>(@event));
+            TraceIds.Add(Activity.Current?.TraceId ?? default);
             RoutingKeys.Add(routingKey);
             return Fail ? Task.FromException(new IOException("Broker unavailable.")) : Task.CompletedTask;
         }

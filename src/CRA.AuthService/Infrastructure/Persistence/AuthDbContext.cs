@@ -1,4 +1,5 @@
 using CRA.AuthService.Domain.Entities;
+using CRA.Shared.Observability.Tracing;
 using Microsoft.EntityFrameworkCore;
 
 namespace CRA.AuthService.Infrastructure.Persistence;
@@ -54,6 +55,7 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options) : DbC
 
         var outbox = modelBuilder.Entity<AuthOutboxMessage>();
         outbox.ToTable("OutboxMessages");
+        outbox.Property(x => x.TraceParent).HasMaxLength(DurableTraceContext.MaxLength);
         outbox.HasKey(x => x.Id);
         outbox.Property(x => x.Id).ValueGeneratedNever();
         outbox.Property(x => x.Payload).HasColumnType("jsonb").IsRequired();
@@ -81,6 +83,7 @@ public sealed class OtpSendAttempt
 
 public sealed class AuthOutboxMessage
 {
+    public string? TraceParent { get; set; }
     public Guid Id { get; set; }
     public string Payload { get; set; } = string.Empty;
     public DateTimeOffset OccurredAt { get; set; }
