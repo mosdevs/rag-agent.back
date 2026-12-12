@@ -181,46 +181,54 @@ Implementation notes (2026-12-12):
 ## Phase 3: File Service (Week 3)
 
 ### 3.1 Domain Layer
-- [ ] Create `UploadedFile` aggregate: `Id`, `UserId`, `OriginalName`, `MimeType`, `SizeBytes`, `GridFsId`, `Status`, `ChunkCount`, `ExtractedTextHash`, `CreatedAt`
-- [ ] Define events: `DocumentUploaded`, `DocumentProcessingCompleted`, `DocumentProcessingFailed`
-- [ ] Add status enum: `Uploading`, `Processing`, `Ready`, `Failed`
+- [x] Create `UploadedFile` aggregate: `Id`, `UserId`, `OriginalName`, `MimeType`, `SizeBytes`, `GridFsId`, `Status`, `ChunkCount`, `ExtractedTextHash`, `CreatedAt`
+- [x] Define events: `DocumentUploaded`, `DocumentProcessingCompleted`, `DocumentProcessingFailed`
+- [x] Add status enum: `Uploading`, `Processing`, `Extracted`, `Ready`, `Failed`, `Deleted`
 
 ### 3.2 Application Layer
-- [ ] **Commands**: `UploadFileCommand`, `DeleteFileCommand`, `ProcessFileCommand`
-- [ ] **Queries**: `GetUserFilesQuery`, `GetFileQuery`
-- [ ] **Handlers**: Implement all handlers
-- [ ] **Interfaces**: `IFileStorage` (GridFS), `ITextExtractor`, `IVirusScanner`, `IFileRepository`
+- [x] **Commands**: `UploadFileCommand`, `DeleteFileCommand`, `ProcessFileCommand`
+- [x] **Queries**: `GetUserFilesQuery`, `GetFileQuery`
+- [x] **Handlers**: Implement all handlers
+- [x] **Interfaces**: `IFileStorage` (GridFS), `ITextExtractor`, `IVirusScanner`, `IFileRepository`
 
 ### 3.3 Infrastructure Layer
-- [ ] **EF Core**: `FileDbContext` for UploadedFile metadata
-- [ ] **Migrations**: Create UploadedFiles table
-- [ ] **MongoDB GridFS**: Configure GridFS bucket for file blobs
-- [ ] **Text Extraction**:
-  - [ ] PDF: PdfPig implementation
-  - [ ] DOCX: OpenXml implementation
-  - [ ] TXT: Direct read
-  - [ ] Streaming extraction for large files
-- [ ] **Virus Scanning**: ClamAV.Net integration (async, configurable)
-- [ ] **Chunking**: RecursiveCharacterTextSplitter with Persian separators
-- [ ] **Background Processing**: Hosted service or MassTransit consumer for `DocumentUploaded` → extract → chunk → publish `DocumentReadyForIngestion`
-- [ ] **Progress Tracking**: Update MongoDB `uploaded_files` with progress (0-100)
+- [x] **EF Core**: `FileDbContext` for UploadedFile metadata
+- [x] **Migrations**: Create UploadedFiles table
+- [x] **MongoDB GridFS**: Configure GridFS bucket for file blobs
+- [x] **Text Extraction**:
+  - [x] PDF: PdfPig implementation
+  - [x] DOCX: OpenXml implementation
+  - [x] TXT: Direct read
+  - [x] Streaming extraction for large files
+- [x] **Virus Scanning**: Configurable bounded asynchronous ClamAV INSTREAM transport; pinned ClamAV.Net has uncancellable connection/disposal paths (ADR 0003)
+- [x] **Chunking ownership**: RAG owns tokenizer-based recursive chunking and Persian normalization; File preserves original extraction text ([ADR 0003](adr/0003-file-quarantine-and-ingestion.md))
+- [x] **Background Processing**: Durable SQL work/leases → scan → isolated extraction → transactional outbox publishing an authenticated `DocumentReadyForIngestionV1` reference
+- [x] **Progress Tracking**: Update MongoDB `uploaded_files` with progress (0-100)
 
 ### 3.4 API Layer
-- [ ] Create `Program.cs`
-- [ ] **Controllers**:
-  - [ ] `POST /api/files/upload` - Multipart upload (max 50MB)
-  - [ ] `GET /api/files` - List user files (left sidebar)
-  - [ ] `GET /api/files/{id}` - Get file metadata
-  - [ ] `GET /api/files/{id}/download` - Download file from GridFS
-  - [ ] `DELETE /api/files/{id}` - Delete file (GridFS + metadata + chunks)
-- [ ] Add file validation (type, size)
-- [ ] Add Swagger documentation
+- [x] Create `Program.cs`
+- [x] **Controllers**:
+  - [x] `POST /api/files/upload` - Multipart upload (max 50MB)
+  - [x] `GET /api/files` - List user files (left sidebar)
+  - [x] `GET /api/files/{id}` - Get file metadata
+  - [x] `GET /api/files/{id}/download` - Download file from GridFS
+  - [x] `DELETE /api/files/{id}` - Tombstone immediately; durable GridFS cleanup and versioned downstream chunk-deletion notification
+- [x] Add file validation (type, size)
+- [x] Add Swagger documentation
 
 ### 3.5 File Service Tests
-- [ ] Unit tests for text extraction (PDF, DOCX, TXT)
-- [ ] Integration tests for GridFS operations
-- [ ] Virus scanning integration test (with test file)
-- [ ] End-to-end upload → process → event publishing test
+- [x] Unit tests for text extraction (PDF, DOCX, TXT)
+- [x] Integration tests for GridFS operations
+- [x] ClamAV INSTREAM protocol integration tests (controlled endpoint, including EICAR fixture; live clamd remains an operational smoke check)
+- [x] Upload → process → outbox/event publishing workflow tests (real PostgreSQL/GridFS and recording publisher; live RabbitMQ remains an operational smoke check)
+
+### Phase 3 implementation notes
+
+- [ADR 0003](adr/0003-file-quarantine-and-ingestion.md) resolves metadata authority, quarantine, extraction/ingestion ownership, durable cross-store reconciliation and deletion. See [the File Service runbook](../src/CRA.FileService/README.md) for configuration, migrations, API examples and recovery.
+- PostgreSQL owns File metadata/work/inbox/outbox; GridFS stores immutable originals/extracted text; MongoDB progress is a versioned mirror. Owner predicates and separate scoped service JWTs protect downloads and extraction references.
+- Successful extraction remains `Extracted` until Phase 4 sends a matching owner/generation/hash ingestion acknowledgment. Phase 4 owns tokenizer budgets, normalization, embeddings and physical vector deletion; these are not claimed as implemented here.
+- Verification: full solution build with zero warnings/errors; File **88/88**, Auth **98/98**, Chat **70/70** tests passed (**256 total, zero skipped**, TRX counters and records checked); solution `dotnet format --verify-no-changes` and `git diff --check` passed. Real PostgreSQL/MongoDB tests use disposable isolated databases. Controlled scanner responses and recording publishers do not establish live clamd signature detection or RabbitMQ delivery.
+- Existing SDK/package versions were preserved; the already pinned EF Design package was added for reviewed File migrations, and the unused ClamAV.Net reference was removed after transport compatibility checks. The dependency audit reports the inherited MongoDB SharpCompress 0.30.1 advisory (GHSA-6c8g-7p36-r338); compatible dependency upgrades remain separate work.
 
 ---
 
@@ -422,6 +430,7 @@ Implementation notes (2026-12-12):
 |----------|---------|--------|------------|
 | Auth identity, credentials, and registration delivery | Phone hashing, distributed OTP, refresh rotation, event privacy | ☑ Resolved | [ADR 0001](adr/0001-auth-security-and-consistency.md): keyed phone lookup, PostgreSQL coordination, RS256, token families, transactional outbox |
 | Chat authority, ordering and durable delivery | MongoDB source of truth, projection replay, stream races and tombstones | ☑ Resolved | [ADR 0002](adr/0002-chat-authority-and-delivery.md) |
+| File quarantine, authority and ingestion ownership | SQL metadata/work/outbox, immutable GridFS, tokenizer owner, deletion | ☑ Resolved | [ADR 0003](adr/0003-file-quarantine-and-ingestion.md) |
 | CRA dataset ingestion | One-time bulk vs incremental | ☐ Pending | |
 | Persian text normalization | Hazm, custom, none | ☐ Pending | |
 | Reranker model | BGE-Reranker-v2-M3, none | ☐ Pending | |
@@ -437,7 +446,7 @@ Implementation notes (2026-12-12):
 Phase 0: Repository Setup          [ ] [ ] [ ] [ ] [ ]  0/5
 Phase 1: Auth Service              [x] [x] [x] [x] [x]  5/5
 Phase 2: Chat Service              [x] [x] [x] [x] [x]  5/5
-Phase 3: File Service              [ ] [ ] [ ] [ ] [ ]  0/5
+Phase 3: File Service              [x] [x] [x] [x] [x]  5/5
 Phase 4: RAG Service               [ ] [ ] [ ] [ ] [ ]  0/5
 Phase 5: API Gateway & Integration [ ] [ ] [ ] [ ] [ ]  0/5
 Phase 6: CRA Dataset Ingestion     [ ] [ ]             0/2

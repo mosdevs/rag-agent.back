@@ -1,0 +1,37 @@
+@baseUrl = https://localhost:7203
+@token = replace-with-access-token
+@fileId = 00000000-0000-0000-0000-000000000001
+
+### Upload one file; no caller-supplied ownership fields
+POST {{baseUrl}}/api/files/upload
+Authorization: Bearer {{token}}
+Content-Type: multipart/form-data; boundary=file-boundary
+
+--file-boundary
+Content-Disposition: form-data; name="file"; filename="report.txt"
+Content-Type: text/plain
+
+سلام دنیا
+--file-boundary--
+
+### List files
+GET {{baseUrl}}/api/files?offset=0&limit=20
+Authorization: Bearer {{token}}
+
+### Metadata and processing status
+GET {{baseUrl}}/api/files/{{fileId}}
+Authorization: Bearer {{token}}
+
+### Scanned content download
+GET {{baseUrl}}/api/files/{{fileId}}/download
+Authorization: Bearer {{token}}
+
+### Asynchronous deletion
+DELETE {{baseUrl}}/api/files/{{fileId}}
+Authorization: Bearer {{token}}
+
+### Internal reference fetch uses a separate service JWT with files.extract.read scope
+@serviceToken = replace-with-service-access-token
+@ownerId = 00000000-0000-0000-0000-000000000002
+GET {{baseUrl}}/api/files/internal/{{fileId}}/extracted?userId={{ownerId}}&version=3
+Authorization: Bearer {{serviceToken}}
