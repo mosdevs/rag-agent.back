@@ -1,6 +1,8 @@
 using CRA.Shared.Messaging.Contracts.Files;
 using System.Text.Json;
 using CRA.FileService.Application.Interfaces;
+using CRA.FileService.Application.Contracts;
+using CRA.FileService.Application.Validators;
 using CRA.FileService.Domain.Entities;
 using CRA.FileService.Infrastructure.Messaging;
 using Microsoft.EntityFrameworkCore;
@@ -119,11 +121,18 @@ public sealed class FileRepository(FileDbContext db) : IFileRepository
             return true;
         }, cancellationToken);
 
-    public async Task ApplyIngestedAsync(DocumentIngestedV1 message, DateTimeOffset now, CancellationToken cancellationToken)
+    public Task ApplyIngestedAsync(DocumentIngestedV1 message, DateTimeOffset now, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(message);
-        if (message.ContractVersion != 1 || message.MessageId == Guid.Empty || message.UserId == Guid.Empty || message.FileId == Guid.Empty ||
-            message.ChunkCount is <= 0 or > 1_000_000 || message.Version <= 0 || message.ExtractedTextHash.Length != 64)
+        return AcknowledgeIngestionAsync(new FileIngestionAcknowledgment(message.MessageId, message.FileId, message.UserId,
+            message.Version, message.ExtractedTextHash, message.ChunkCount, message.CorrelationId, message.CausationId,
+            message.ContractVersion), now, cancellationToken);
+    }
+
+    public async Task AcknowledgeIngestionAsync(FileIngestionAcknowledgment message, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        if (!new FileIngestionAcknowledgmentValidator().Validate(message).IsValid)
             throw new InvalidOperationException("Invalid ingestion acknowledgment.");
         // Serializes equal message identities even if a malformed producer changes the file identity between deliveries.
         db.ChangeTracker.Clear();

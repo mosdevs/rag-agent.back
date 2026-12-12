@@ -75,3 +75,7 @@ Tests use the pinned xUnit/Testcontainers stack, actual PostgreSQL migrations, M
 ```
 
 A real clamd signature-database run and live RabbitMQ topology/delivery remain separate operational smoke checks. Contract tests do not claim that those daemons were deployed or exercised. See [ADR 0003](../../docs/adr/0003-file-quarantine-and-ingestion.md) and phase notes for verification actually executed in this task.
+
+## External RAG integration
+
+File can deliver ingestion/deletion notifications over authenticated HTTP using the same durable outbox, and accept a scoped indexing-completion callback. HTTP delivery is disabled by default. See the [external RAG integration runbook](../CRA.RagService/README.md) for configuration, endpoint contracts, retries and the external implementation prerequisites. Successful extraction remains Extracted until a matching callback or broker acknowledgment arrives.

@@ -223,7 +223,7 @@ public sealed class FileEndpointTests(FileFixture fixture)
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync().ConfigureAwait(true));
         var paths = json.RootElement.GetProperty("paths");
-        foreach (var route in new[] { "/api/files", "/api/files/upload", "/api/files/{id}", "/api/files/{id}/download", "/api/files/internal/{id}/extracted" })
+        foreach (var route in new[] { "/api/files", "/api/files/upload", "/api/files/{id}", "/api/files/{id}/download", "/api/files/internal/{id}/extracted", "/api/files/internal/{id}/ingested" })
             Assert.True(paths.TryGetProperty(route, out _), route);
     }
 }

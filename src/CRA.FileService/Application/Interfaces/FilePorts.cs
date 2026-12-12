@@ -1,4 +1,5 @@
 using CRA.FileService.Domain.Entities;
+using CRA.FileService.Application.Contracts;
 
 namespace CRA.FileService.Application.Interfaces;
 
@@ -39,5 +40,6 @@ public interface IFileRepository
         string extractedTextHash, DateTimeOffset now, CancellationToken cancellationToken);
     Task<bool> FailProcessingAsync(Guid fileId, Guid userId, Guid leaseId, string errorCode, bool retryable,
         DateTimeOffset now, DateTimeOffset nextAttemptAt, CancellationToken cancellationToken);
+    Task AcknowledgeIngestionAsync(FileIngestionAcknowledgment acknowledgment, DateTimeOffset now, CancellationToken cancellationToken);
     Task<bool> MarkDeletedOwnedAsync(Guid fileId, Guid userId, DateTimeOffset now, CancellationToken cancellationToken);
 }

@@ -35,3 +35,20 @@ Authorization: Bearer {{token}}
 @ownerId = 00000000-0000-0000-0000-000000000002
 GET {{baseUrl}}/api/files/internal/{{fileId}}/extracted?userId={{ownerId}}&version=3
 Authorization: Bearer {{serviceToken}}
+### External RAG indexing completion (service JWT requires files.ingestion.ack)
+@acknowledgmentToken = replace-with-scoped-service-token
+POST {{baseUrl}}/api/files/internal/{{fileId}}/ingested
+Authorization: Bearer {{acknowledgmentToken}}
+Content-Type: application/json
+
+{
+  "messageId": "00000000-0000-0000-0000-000000000003",
+  "fileId": "{{fileId}}",
+  "userId": "{{ownerId}}",
+  "version": 3,
+  "extractedTextHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "chunkCount": 12,
+  "correlationId": "00000000-0000-0000-0000-000000000004",
+  "causationId": "00000000-0000-0000-0000-000000000005",
+  "contractVersion": 1
+}

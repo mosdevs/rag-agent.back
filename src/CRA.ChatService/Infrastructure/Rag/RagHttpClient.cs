@@ -30,7 +30,8 @@ public sealed class RagHttpClient(HttpClient http, ICallerContext caller) : IRag
             throw new InvalidDataException("RAG must return an event stream.");
         var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         await using var streamScope = stream.ConfigureAwait(false);
-        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, leaveOpen: true);
+        // SSE is UTF-8. Replacement decoding would silently change a generated answer before persistence.
+        using var reader = new StreamReader(stream, new UTF8Encoding(false, true), detectEncodingFromByteOrderMarks: false, leaveOpen: true);
         var data = new StringBuilder();
         var total = 0;
         var frames = 0;
@@ -54,7 +55,8 @@ public sealed class RagHttpClient(HttpClient http, ICallerContext caller) : IRag
                 data.Append(line.AsSpan(5).TrimStart(' '));
                 if (data.Length > 16_384) throw new InvalidDataException("RAG event exceeded its budget.");
             }
-            else if (line == "event: error") throw new InvalidDataException("RAG reported an error.");
+            else if (line.StartsWith("event:", StringComparison.Ordinal) && line.AsSpan(6).TrimStart(' ').SequenceEqual("error"))
+                throw new InvalidDataException("RAG reported an error.");
         }
         // A socket close without completion cannot turn a partial answer into a committed message.
         throw new InvalidDataException("RAG stream ended before completion.");
@@ -82,13 +84,21 @@ public sealed class RagHttpClient(HttpClient http, ICallerContext caller) : IRag
         var buffer = new char[2048];
         var line = new StringBuilder();
         var pendingCr = false;
+        var beginning = true;
         while (true)
         {
-            var count = await reader.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+            int count;
+            try { count = await reader.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false); }
+            catch (DecoderFallbackException) { throw new InvalidDataException("RAG returned invalid UTF-8."); }
             if (count == 0) break;
             for (var i = 0; i < count; i++)
             {
                 var character = buffer[i];
+                if (beginning)
+                {
+                    beginning = false;
+                    if (character == '\uFEFF') continue;
+                }
                 if (pendingCr && character == '\n') { pendingCr = false; continue; }
                 pendingCr = false;
                 if (character is '\n' or '\r')

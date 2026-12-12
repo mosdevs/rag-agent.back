@@ -112,6 +112,11 @@ internal static class FileAuthentication
                 .RequireAssertion(context => context.User.FindAll("scope")
                     .SelectMany(claim => claim.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries))
                     .Contains("files.extract.read", StringComparer.Ordinal))));
+        services.AddAuthorization(options => options.AddPolicy("FileIngestionAcknowledge", policy =>
+            policy.AddAuthenticationSchemes("Ingestion").RequireAuthenticatedUser()
+                .RequireAssertion(context => context.User.FindAll("scope")
+                    .SelectMany(claim => claim.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                    .Contains("files.ingestion.ack", StringComparer.Ordinal))));
         return services;
     }
 }

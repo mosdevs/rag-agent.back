@@ -1,4 +1,5 @@
 using CRA.Shared.Messaging.Contracts.Files;
+using CRA.FileService.Application.Interfaces;
 using System.Text.Json;
 using CRA.FileService.Infrastructure.Persistence;
 using CRA.Shared.Kernel.Messaging;
@@ -30,6 +31,7 @@ public sealed partial class FileOutboxDispatcher(IServiceScopeFactory scopeFacto
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<FileDbContext>();
         var publisher = scope.ServiceProvider.GetRequiredService<IMessagePublisher>();
+        var externalRag = scope.ServiceProvider.GetService<IExternalRagDelivery>();
         var now = timeProvider.GetUtcNow();
         var lease = Guid.NewGuid();
         List<FileOutboxEntry> rows;
@@ -38,7 +40,7 @@ public sealed partial class FileOutboxDispatcher(IServiceScopeFactory scopeFacto
         {
             rows = await db.Outbox.FromSqlInterpolated($"SELECT * FROM files.\"Outbox\" WHERE \"DispatchedAt\" IS NULL AND NOT \"Quarantined\" AND \"NextAttemptAt\" <= {now} AND (\"LeaseUntil\" IS NULL OR \"LeaseUntil\" < {now}) ORDER BY \"OccurredAt\", \"Id\" LIMIT 5 FOR UPDATE SKIP LOCKED")
                 .ToListAsync(cancellationToken).ConfigureAwait(false);
-            foreach (var row in rows) { row.LeaseId = lease; row.LeaseUntil = now.AddMinutes(2); }
+            foreach (var row in rows) { row.LeaseId = lease; row.LeaseUntil = now.AddMinutes(3); }
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -49,8 +51,8 @@ public sealed partial class FileOutboxDispatcher(IServiceScopeFactory scopeFacto
             try
             {
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                deadline.CancelAfter(TimeSpan.FromSeconds(10));
-                await PublishAsync(row, publisher, deadline.Token).ConfigureAwait(false);
+                deadline.CancelAfter(TimeSpan.FromSeconds(UsesExternalRag(row, externalRag) ? 30 : 10));
+                await PublishAsync(row, publisher, externalRag, deadline.Token).ConfigureAwait(false);
                 await db.Outbox.Where(x => x.Id == row.Id && x.LeaseId == lease && x.DispatchedAt == null)
                     .ExecuteUpdateAsync(set => set.SetProperty(x => x.DispatchedAt, timeProvider.GetUtcNow())
                         .SetProperty(x => x.LeaseId, (Guid?)null).SetProperty(x => x.LeaseUntil, (DateTimeOffset?)null), cancellationToken).ConfigureAwait(false);
@@ -71,15 +73,25 @@ public sealed partial class FileOutboxDispatcher(IServiceScopeFactory scopeFacto
         return count;
     }
 
-    private static Task PublishAsync(FileOutboxEntry row, IMessagePublisher publisher, CancellationToken cancellationToken) => row.Kind switch
+    private static bool UsesExternalRag(FileOutboxEntry row, IExternalRagDelivery? externalRag) =>
+        externalRag?.Enabled == true && row.Kind is "rag.document.ready" or "file.document.deleted";
+
+    private static Task PublishAsync(FileOutboxEntry row, IMessagePublisher publisher, IExternalRagDelivery? externalRag,
+        CancellationToken cancellationToken)
     {
-        "file.document.uploaded" => publisher.PublishAsync(Read<DocumentUploadedV1>(row), row.Kind, cancellationToken),
-        "file.document.processed" => publisher.PublishAsync(Read<DocumentProcessingCompletedV1>(row), row.Kind, cancellationToken),
-        "file.document.failed" => publisher.PublishAsync(Read<DocumentProcessingFailedV1>(row), row.Kind, cancellationToken),
-        "rag.document.ready" => publisher.PublishAsync(Read<DocumentReadyForIngestionV1>(row), row.Kind, cancellationToken),
-        "file.document.deleted" => publisher.PublishAsync(Read<DocumentDeletedV1>(row), row.Kind, cancellationToken),
-        _ => throw new InvalidOperationException("Unknown durable file notification.")
-    };
+        if (externalRag is { Enabled: true } && row.Kind is "rag.document.ready" or "file.document.deleted")
+            return externalRag.DeliverAsync(new ExternalRagNotification(row.Id,
+                row.Kind == "rag.document.ready" ? ExternalRagOperation.Ingest : ExternalRagOperation.Delete, row.Payload), cancellationToken);
+        return row.Kind switch
+        {
+            "file.document.uploaded" => publisher.PublishAsync(Read<DocumentUploadedV1>(row), row.Kind, cancellationToken),
+            "file.document.processed" => publisher.PublishAsync(Read<DocumentProcessingCompletedV1>(row), row.Kind, cancellationToken),
+            "file.document.failed" => publisher.PublishAsync(Read<DocumentProcessingFailedV1>(row), row.Kind, cancellationToken),
+            "rag.document.ready" => publisher.PublishAsync(Read<DocumentReadyForIngestionV1>(row), row.Kind, cancellationToken),
+            "file.document.deleted" => publisher.PublishAsync(Read<DocumentDeletedV1>(row), row.Kind, cancellationToken),
+            _ => throw new InvalidOperationException("Unknown durable file notification.")
+        };
+    }
 
     private static T Read<T>(FileOutboxEntry row) => JsonSerializer.Deserialize<T>(row.Payload)
         ?? throw new InvalidOperationException("Invalid durable file notification.");

@@ -55,6 +55,9 @@ A **.NET 10** microservices backend for a Persian RAG chatbot with:
 - **Events published**: `SessionCreated`, `MessageSent`, `SessionDeleted`
 
 ### 3. RAG Service (Knowledge & Retrieval)
+
+**Accepted boundary update (2026-12-12):** RAG already lives in the separate Python repository `/home/mos/Desktop/rag/`. It owns LlamaIndex hierarchical/property-graph retrieval and LangGraph clarification/generation. Per the user, this backend integrates with that service and leaves its code unchanged; it does not implement a second RAG engine. [ADR 0004](adr/0004-external-python-rag-integration.md) supersedes the .NET/pgvector/BGE-M3/Qwen examples below for this boundary. Existing `CRA.RagService` projects are unused scaffolding. See the [integration runbook](../src/CRA.RagService/README.md) for required HTTP/SSE, File delivery, acknowledgment and ownership contracts. The Python CLI currently has no HTTP API; live integration and private upload indexing remain pending external work.
+
 **Bounded Context**: Document ingestion, vector search, answer generation
 - **Ingestion pipeline**: CRA dataset + user uploads → chunk → embed → store
 - **Embeddings**: **BGE-M3** on H200 (1024-dim, Persian-optimized)

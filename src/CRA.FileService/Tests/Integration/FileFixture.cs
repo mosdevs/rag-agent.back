@@ -106,12 +106,12 @@ public sealed class FileFixture : IAsyncLifetime
         return new JwtSecurityTokenHandler().WriteToken(token);
     }
 
-    public string CreateIngestionToken(string scenario = "valid")
+    public string CreateIngestionToken(string scenario = "valid", string scope = "files.extract.read")
     {
         var now = DateTime.UtcNow;
         var token = new JwtSecurityToken(Issuer, scenario == "audience" ? Audience : "file-ingestion",
             [new Claim("sub", scenario == "subject" ? "other-service" : "rag-service"),
-             new Claim("scope", scenario == "scope" ? "other.scope" : "files.extract.read")],
+             new Claim("scope", scenario == "scope" ? "other.scope" : scope)],
             now.AddSeconds(-1), now.AddMinutes(5),
             new SigningCredentials(new RsaSecurityKey(_privateKey) { KeyId = KeyId }, SecurityAlgorithms.RsaSha256));
         return new JwtSecurityTokenHandler().WriteToken(token);

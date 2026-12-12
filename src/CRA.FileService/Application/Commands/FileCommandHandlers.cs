@@ -89,3 +89,14 @@ public sealed class ProcessFileCommandHandler(IFileRepository files, IFileStorag
         }
     }
 }
+
+public sealed class AcknowledgeDocumentIngestionCommandHandler(IFileRepository files, TimeProvider timeProvider)
+    : ICommandHandler<AcknowledgeDocumentIngestionCommand>
+{
+    public async Task<Result> Handle(AcknowledgeDocumentIngestionCommand request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        await files.AcknowledgeIngestionAsync(request.Acknowledgment, timeProvider.GetUtcNow(), cancellationToken).ConfigureAwait(false);
+        return Result.Ok();
+    }
+}

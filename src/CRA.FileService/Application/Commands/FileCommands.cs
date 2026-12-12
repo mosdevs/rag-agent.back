@@ -7,3 +7,6 @@ public sealed record UploadFileCommand(Guid UserId, string OriginalName, string 
 public sealed record DeleteFileCommand(Guid UserId, Guid FileId) : ICommand;
 // Only the supervised internal worker issues processing commands; transport callers cannot select arbitrary owners.
 public sealed record ProcessFileCommand(Guid UserId, Guid FileId) : ICommand;
+
+// Transport authentication is enforced by the internal API or trusted broker consumer.
+public sealed record AcknowledgeDocumentIngestionCommand(FileIngestionAcknowledgment Acknowledgment) : ICommand;

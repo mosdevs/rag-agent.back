@@ -15,3 +15,7 @@ public sealed record FileResponse(Guid Id, string OriginalName, string MimeType,
 
 public sealed record FilePageResponse(IReadOnlyList<FileResponse> Items, int Offset, int Limit);
 public sealed record FileDownload(Stream Content, string MimeType, string OriginalName);
+
+/// <summary>Content-free confirmation of one immutable extraction generation by an authorized ingestion service.</summary>
+public sealed record FileIngestionAcknowledgment(Guid MessageId, Guid FileId, Guid UserId, long Version,
+    string ExtractedTextHash, int ChunkCount, Guid CorrelationId, Guid? CausationId, int ContractVersion = 1);

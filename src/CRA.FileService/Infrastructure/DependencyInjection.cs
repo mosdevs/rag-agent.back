@@ -3,6 +3,7 @@ using CRA.FileService.Infrastructure.Extraction;
 using CRA.FileService.Infrastructure.Messaging;
 using CRA.FileService.Infrastructure.Persistence;
 using CRA.FileService.Infrastructure.Processing;
+using CRA.FileService.Infrastructure.Rag;
 using CRA.FileService.Infrastructure.Scanning;
 using CRA.FileService.Infrastructure.Storage;
 using MassTransit;
@@ -20,6 +21,11 @@ public static class DependencyInjection
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
         services.TryAddSingleton(TimeProvider.System);
+        services.AddOptions<ExternalRagOptions>().Bind(configuration.GetSection(ExternalRagOptions.SectionName))
+            .Validate(ExternalRagOptions.IsValid, "Enabled File:Rag delivery requires an HTTPS root URL, service credential and a bounded timeout.")
+            .ValidateOnStart();
+        services.AddHttpClient<IExternalRagDelivery, ExternalRagDelivery>(http => http.Timeout = Timeout.InfiniteTimeSpan)
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
         services.AddOptions<FileStorageOptions>().Bind(configuration.GetSection(FileStorageOptions.SectionName))
             .Validate(options => !string.IsNullOrWhiteSpace(options.ConnectionString) && !string.IsNullOrWhiteSpace(options.DatabaseName) &&
                 !string.IsNullOrWhiteSpace(options.BucketName), "File storage connection, database and bucket are required.").ValidateOnStart();

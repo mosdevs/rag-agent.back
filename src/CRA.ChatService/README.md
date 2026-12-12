@@ -52,7 +52,7 @@ One generation per user and per session can run at once across replicas. Generat
 
 Chat forwards the validated caller bearer token to `POST /api/rag/ask`, sending `{ question, sessionId, attachedFileIds }`. RAG must independently validate that JWT and authorize all attachment IDs. There is no caller-controlled body `userId`. Redirects are disabled to prevent credential forwarding to another destination.
 
-The response must be `text/event-stream` with frames `data: {"token":"..."}\n\n`, terminated by `data: [DONE]\n\n`. Frames/lines are bounded to 16 KiB, transport output to 100,000 characters, and committed message content to the domain limit. Malformed/error frames, truncation, timeout and cancellation fail the assistant turn. The actual RAG service is Phase 4; Phase 2 uses a controlled fake for streaming tests. This contract must be implemented by Phase 4.
+The response must be `text/event-stream` with frames `data: {"token":"..."}\n\n`, terminated by `data: [DONE]\n\n`. Frames/lines are bounded to 16 KiB, transport output to 100,000 characters, and committed message content to the domain limit. Malformed/error frames, truncation, timeout and cancellation fail the assistant turn. The RAG engine lives in the separate Python repository `/home/mos/Desktop/rag/`. Its current CLI must expose this HTTP contract before live integration can work. See the [external RAG integration runbook](../CRA.RagService/README.md) for configuration, clarification continuation and private attachment requirements. Backend tests use controlled external HTTP endpoints.
 
 ## Durable events, deletion and recovery
 

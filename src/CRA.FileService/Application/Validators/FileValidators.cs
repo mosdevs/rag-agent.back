@@ -1,4 +1,5 @@
 using CRA.FileService.Application.Commands;
+using CRA.FileService.Application.Contracts;
 using CRA.FileService.Application.Queries;
 using CRA.FileService.Domain.Entities;
 using FluentValidation;
@@ -70,5 +71,31 @@ public sealed class GetExtractedTextQueryValidator : AbstractValidator<GetExtrac
         RuleFor(x => x.UserId).NotEmpty();
         RuleFor(x => x.FileId).NotEmpty();
         RuleFor(x => x.Version).GreaterThan(0).LessThan(long.MaxValue);
+    }
+}
+
+public sealed class FileIngestionAcknowledgmentValidator : AbstractValidator<FileIngestionAcknowledgment>
+{
+    public FileIngestionAcknowledgmentValidator()
+    {
+        RuleFor(x => x.MessageId).NotEmpty();
+        RuleFor(x => x.FileId).NotEmpty();
+        RuleFor(x => x.UserId).NotEmpty();
+        RuleFor(x => x.CorrelationId).NotEmpty();
+        RuleFor(x => x.CausationId).Must(id => id is null || id.Value != Guid.Empty)
+            .WithMessage("A supplied causation identity must not be empty.");
+        RuleFor(x => x.Version).GreaterThan(0).LessThan(long.MaxValue);
+        RuleFor(x => x.ContractVersion).Equal(1);
+        RuleFor(x => x.ChunkCount).InclusiveBetween(1, 1_000_000);
+        RuleFor(x => x.ExtractedTextHash).Must(hash => hash is { Length: 64 } && hash.All(Uri.IsHexDigit))
+            .WithMessage("A SHA256 extraction hash is required.");
+    }
+}
+
+public sealed class AcknowledgeDocumentIngestionCommandValidator : AbstractValidator<AcknowledgeDocumentIngestionCommand>
+{
+    public AcknowledgeDocumentIngestionCommandValidator()
+    {
+        RuleFor(x => x.Acknowledgment).NotNull().SetValidator(new FileIngestionAcknowledgmentValidator());
     }
 }

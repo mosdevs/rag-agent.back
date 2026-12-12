@@ -232,67 +232,47 @@ Implementation notes (2026-12-12):
 
 ---
 
-## Phase 4: RAG Service (Week 4)
+## Phase 4: External RAG Integration (Backend scope)
 
-### 4.1 Domain Layer
-- [ ] Create `DocumentChunk` entity: `Id`, `DocumentId`, `SourceType`, `SourceId`, `ChunkIndex`, `Content`, `Embedding`, `MetadataJson`, `CreatedAt`
-- [ ] Define `EmbeddingProvider` abstraction
-- [ ] Define `LlmProvider` abstraction (streaming)
-- [ ] Define events: `DocumentReadyForIngestion`, `DocumentIngested`
-- [ ] Add value objects: `SearchResult`, `RagContext`
+The user clarified that the RAG engine already lives in `/home/mos/Desktop/rag/` and requested **backend changes only**, leaving that Python repository unchanged. [ADR 0004](adr/0004-external-python-rag-integration.md) supersedes the earlier new .NET RAG/pgvector/BGE-M3/Qwen implementation checklist. The existing `CRA.RagService` projects remain unused scaffolding; retrieval, chunking, embeddings, graph indexes and generation belong to the external Python service.
 
-### 4.2 Application Layer
-- [ ] **Commands**: `IngestDocumentCommand`, `DeleteDocumentCommand`, `ReindexCommand`
-- [ ] **Queries**: `SearchQuery`, `AskQuery` (full RAG pipeline)
-- [ ] **Handlers**: Implement ingestion pipeline, search, and ask handlers
-- [ ] **Interfaces**: `IVectorStore`, `IEmbeddingClient`, `ILlmClient`, `IDocumentChunkRepository`
+### 4.1 External service boundary
+- [x] Inspect the existing Python pipeline and preserve its ownership/models/retrieval structure
+- [x] Document the external HTTP/SSE, clarification continuation and File V1 contracts
+- [x] Keep Python repository unchanged and avoid implementing a duplicate RAG engine
 
-### 4.3 Infrastructure Layer
-- [ ] **EF Core**: `RagDbContext` with `DocumentChunk` configuration
-  - [ ] pgvector mapping for `vector(1024)` column
-  - [ ] HNSW index creation in migration
-- [ ] **Migrations**: Create DocumentChunks table with pgvector
-- [ ] **Embedding Client**: HTTP client for BGE-M3 (vLLM/TGI on port 8001)
-  - [ ] Batch embedding support (32-64 batch size)
-  - [ ] Retry and timeout policies
-- [ ] **LLM Client**: HTTP client for Qwen2.5-14B (vLLM on port 8002)
-  - [ ] Streaming response handling (SSE)
-  - [ ] Token counting
-- [ ] **Vector Store**: EF Core + pgvector operations
-  - [ ] Vector similarity search (`embedding <=> $1`)
-  - [ ] Hybrid search: vector + BM25 (tsvector)
-  - [ ] RRF (Reciprocal Rank Fusion) combination
-- [ ] **Ingestion Pipeline**:
-  - [ ] Consumer for `DocumentReadyForIngestion`
-  - [ ] Chunk → embed → store
-  - [ ] Publish `DocumentIngested` on completion
-- [ ] **Reranker** (optional): Cross-encoder integration point
+### 4.2 Chat streaming integration
+- [x] Use configurable external origin with validated user JWT forwarding and attachment scope
+- [x] Preserve token SSE protocol, cancellation, output bounds and mandatory completion
+- [x] Reject invalid UTF-8 and recognize SSE error fields with optional spaces
+- [x] Test incremental Persian output, clarification follow-up, cancellation, errors and truncation through real loopback HTTP
 
-### 4.4 API Layer
-- [ ] Create `Program.cs`
-- [ ] **Controllers**:
-  - [ ] `POST /api/rag/ingest` - Trigger ingestion (internal)
-  - [ ] `POST /api/rag/search` - Hybrid search only
-  - [ ] `POST /api/rag/ask` - Full RAG pipeline (streaming)
-    - [ ] Request: question, sessionId, attachedFileIds, options
-    - [ ] Response: Server-Sent Events (SSE) or SignalR-compatible streaming
-- [ ] Add Swagger documentation
+### 4.3 Durable File integration
+- [x] Add optional authenticated HTTP delivery for existing ingestion/deletion V1 notifications
+- [x] Preserve SQL outbox identity, bounded leases/retries/backoff/quarantine and default broker behavior
+- [x] Require 202 durable acceptance, disable redirects, bound response/deadline and carry Idempotency-Key
+- [x] Keep extracted files unready until matching completion acknowledgment
 
-### 4.5 GPU / Model Setup (H200)
-- [ ] Deploy vLLM for BGE-M3 on port 8001 (FP8 quantization)
-- [ ] Deploy vLLM for Qwen2.5-14B-Instruct on port 8002 (AWQ 4-bit or FP8)
-- [ ] Configure PagedAttention, max-model-len 32768
-- [ ] Test embedding endpoint: `POST /v1/embeddings`
-- [ ] Test generation endpoint: `POST /v1/chat/completions` (streaming)
-- [ ] Benchmark throughput and latency
+### 4.4 Completion callback
+- [x] Add POST `/api/files/internal/{id}/ingested` with separate service audience/allowed subjects and `files.ingestion.ack` scope
+- [x] Map HTTP/broker acknowledgments to one application contract and atomic inbox/effect transaction
+- [x] Enforce owner/extraction-generation/hash matching and prevent duplicate/stale/deleted acknowledgments changing state
+- [x] Add configuration examples, API documentation, ADR and recovery runbook
 
-### 4.6 RAG Service Tests
-- [ ] Unit tests for chunking logic (Persian separators)
-- [ ] Integration tests for pgvector operations
-- [ ] Embedding client tests (mock vLLM)
-- [ ] LLM client streaming tests
-- [ ] End-to-end Ask pipeline test
-- [ ] Hybrid search accuracy tests
+### 4.5 Backend verification
+- [x] Focused HTTP delivery/streaming tests and real PostgreSQL/MongoDB callback/outbox tests
+- [x] Final solution build, affected full suites and formatting gates
+
+### External prerequisites (outside this backend-only request)
+- [ ] Existing Python project exposes authenticated ask/ingest/delete APIs
+- [ ] Private upload isolation before ranking, graph traversal and parent merging
+- [ ] Durable remote ingestion/deduplication, deletion tombstones and completion delivery
+- [ ] Durable owner/session-bound clarification continuation and built indexes
+- [ ] Live end-to-end Python/model/search-quality validation and deployment benchmarks
+
+Verification (2026-12-12): solution build passed with zero warnings/errors; solution formatting verification and `git diff --check` passed. File **146/146**, Chat **85/85**, Auth **98/98** tests passed (**329 total**, zero failures/skips), with TRX counters and every result record checked. Real disposable PostgreSQL 18.7 and MongoDB 7.0.50 replica-set databases replaced unavailable Docker; controlled external HTTP endpoints supplied streaming/delivery responses. No Python model calls or live RabbitMQ delivery were exercised. Existing package/SDK versions were preserved.
+
+Backend HTTP delivery defaults to disabled until these prerequisites are implemented. Controlled external endpoints validate this backend contract; they are not evidence of live Python integration. No GPU deployment or model/provider migration was performed.
 
 ---
 
@@ -432,6 +412,7 @@ Implementation notes (2026-12-12):
 | Chat authority, ordering and durable delivery | MongoDB source of truth, projection replay, stream races and tombstones | ☑ Resolved | [ADR 0002](adr/0002-chat-authority-and-delivery.md) |
 | File quarantine, authority and ingestion ownership | SQL metadata/work/outbox, immutable GridFS, tokenizer owner, deletion | ☑ Resolved | [ADR 0003](adr/0003-file-quarantine-and-ingestion.md) |
 | CRA dataset ingestion | One-time bulk vs incremental | ☐ Pending | |
+| RAG service ownership | New .NET service vs existing external Python service | ☑ Resolved | [ADR 0004](adr/0004-external-python-rag-integration.md): existing Python owns RAG; backend-only HTTP/event integration |
 | Persian text normalization | Hazm, custom, none | ☐ Pending | |
 | Reranker model | BGE-Reranker-v2-M3, none | ☐ Pending | |
 | Deployment target | K8s (Aspire → K8s), Azure Container Apps, VMs | ☐ Pending | |
@@ -447,7 +428,7 @@ Phase 0: Repository Setup          [ ] [ ] [ ] [ ] [ ]  0/5
 Phase 1: Auth Service              [x] [x] [x] [x] [x]  5/5
 Phase 2: Chat Service              [x] [x] [x] [x] [x]  5/5
 Phase 3: File Service              [x] [x] [x] [x] [x]  5/5
-Phase 4: RAG Service               [ ] [ ] [ ] [ ] [ ]  0/5
+Phase 4: External RAG (backend)    [x] [x] [x] [x] [x]  5/5; external prerequisites pending
 Phase 5: API Gateway & Integration [ ] [ ] [ ] [ ] [ ]  0/5
 Phase 6: CRA Dataset Ingestion     [ ] [ ]             0/2
 Phase 7: Testing & Observability   [ ] [ ] [ ] [ ] [ ]  0/5
@@ -460,7 +441,7 @@ Phase 8: Deployment Preparation    [ ] [ ] [ ] [ ]      0/4
 
 - Each phase builds on the previous; complete Phase 0-1 before starting Phase 2
 - Phases 3-4 can be developed in parallel by different team members
-- GPU setup (Phase 4.5) can start early as it's infrastructure-dependent
+- RAG deployment and model setup belong to the existing external Python project (ADR 0004)
 - Keep the `plan.md` updated - check off items as you go
 - Add new items discovered during implementation
 - Record decisions in the "Open Decisions" table as they're made

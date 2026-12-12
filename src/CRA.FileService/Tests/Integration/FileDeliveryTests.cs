@@ -76,6 +76,85 @@ public sealed class FileDeliveryTests(FileFixture fixture)
     }
 
     [Fact]
+    public async Task Optional_http_delivery_retries_same_identity_routes_only_rag_events_and_waits_for_ingestion_ack()
+    {
+        var clock = new AdjustableClock(DateTimeOffset.UtcNow);
+        var publisher = new ControlledPublisher();
+        var remote = new ControlledRagDelivery();
+        using var services = new ServiceCollection().AddScoped(_ => fixture.CreateDb())
+            .AddSingleton<TimeProvider>(clock).AddSingleton<IMessagePublisher>(publisher)
+            .AddSingleton<IExternalRagDelivery>(remote).BuildServiceProvider();
+        var db = fixture.CreateDb();
+        await using var dbLifetime = db.ConfigureAwait(true);
+        var file = UploadedFile.Create(Guid.NewGuid(), Guid.NewGuid(), "external.txt", "text/plain", 4,
+            Guid.NewGuid().ToString("N"), clock.Now);
+        file.CompleteUpload(4, clock.Now);
+        file.CompleteProcessing(file.ExtractedTextId, new string('a', 64), clock.Now);
+        db.Files.Add(file);
+        var ready = new DocumentReadyForIngestionV1(Guid.NewGuid(), file.Id, file.UserId, file.ExtractionVersion!.Value,
+            "user_upload", $"/api/files/internal/{file.Id}/extracted?userId={file.UserId}&version={file.ExtractionVersion.Value}",
+            file.ExtractedTextHash!, "file-extraction-v1", clock.Now, file.Id, null);
+        var deleted = new DocumentDeletedV1(Guid.NewGuid(), file.Id, file.UserId, file.Version + 1, clock.Now, file.Id, null);
+        var uploaded = new DocumentUploadedV1(Guid.NewGuid(), file.Id, file.UserId, 1, "text/plain", clock.Now, file.Id, null);
+        db.Outbox.AddRange(
+            new FileOutboxEntry
+            {
+                Id = ready.MessageId,
+                FileId = file.Id,
+                Kind = "rag.document.ready",
+                Payload = System.Text.Json.JsonSerializer.Serialize(ready),
+                OccurredAt = clock.Now,
+                NextAttemptAt = clock.Now
+            },
+            new FileOutboxEntry
+            {
+                Id = deleted.MessageId,
+                FileId = file.Id,
+                Kind = "file.document.deleted",
+                Payload = System.Text.Json.JsonSerializer.Serialize(deleted),
+                OccurredAt = clock.Now,
+                NextAttemptAt = clock.Now
+            },
+            new FileOutboxEntry
+            {
+                Id = uploaded.MessageId,
+                FileId = file.Id,
+                Kind = "file.document.uploaded",
+                Payload = System.Text.Json.JsonSerializer.Serialize(uploaded),
+                OccurredAt = clock.Now,
+                NextAttemptAt = clock.Now
+            });
+        await db.SaveChangesAsync().ConfigureAwait(true);
+        var dispatcher = new FileOutboxDispatcher(services.GetRequiredService<IServiceScopeFactory>(), clock,
+            NullLogger<FileOutboxDispatcher>.Instance);
+        remote.FailedId = ready.MessageId;
+        for (var batch = 0; batch < 30 && !remote.Attempts.Any(x => x.MessageId == ready.MessageId); batch++)
+            await dispatcher.DispatchBatchAsync(default).ConfigureAwait(true);
+        var pending = await db.Outbox.AsNoTracking().SingleAsync(x => x.Id == ready.MessageId).ConfigureAwait(true);
+        Assert.Null(pending.DispatchedAt);
+        Assert.Equal(1, pending.Attempts);
+        remote.FailedId = null;
+        clock.Now = clock.Now.AddMinutes(1);
+        for (var batch = 0; batch < 30; batch++)
+        {
+            await dispatcher.DispatchBatchAsync(default).ConfigureAwait(true);
+            if (await db.Outbox.AsNoTracking().CountAsync(x =>
+                    (x.Id == ready.MessageId || x.Id == deleted.MessageId || x.Id == uploaded.MessageId) && x.DispatchedAt != null)
+                .ConfigureAwait(true) == 3) break;
+        }
+        var attempts = remote.Attempts.Where(x => x.MessageId == ready.MessageId).ToArray();
+        Assert.Equal(2, attempts.Length);
+        Assert.Equal(attempts[0], attempts[1]);
+        Assert.Equal(ExternalRagOperation.Ingest, attempts[0].Operation);
+        Assert.Equal(ExternalRagOperation.Delete, Assert.Single(remote.Attempts.Where(x => x.MessageId == deleted.MessageId)).Operation);
+        Assert.DoesNotContain(publisher.Attempts, x => x.Id == ready.MessageId || x.Id == deleted.MessageId);
+        Assert.Equal("file.document.uploaded", Assert.Single(publisher.Attempts.Where(x => x.Id == uploaded.MessageId)).Route);
+        Assert.Equal(3, await db.Outbox.AsNoTracking().CountAsync(x =>
+            (x.Id == ready.MessageId || x.Id == deleted.MessageId || x.Id == uploaded.MessageId) && x.DispatchedAt != null).ConfigureAwait(true));
+        Assert.Equal(FileStatus.Extracted, (await db.Files.AsNoTracking().SingleAsync(x => x.Id == file.Id).ConfigureAwait(true)).Status);
+    }
+
+    [Fact]
     public async Task Deletion_denies_access_immediately_and_reconciliation_cleans_both_blobs_after_inflight_grace()
     {
         var clock = new AdjustableClock(DateTimeOffset.UtcNow);
@@ -112,7 +191,8 @@ public sealed class FileDeliveryTests(FileFixture fixture)
         var storageOptions = Options.Create(new FileStorageOptions
         { ConnectionString = fixture.MongoConnection, DatabaseName = fixture.MongoDatabaseName });
         return new ServiceCollection().AddScoped(_ => fixture.CreateDb()).AddScoped<FileRepository>()
-            .AddSingleton(clock).AddSingleton(publisher).AddSingleton<IFileStorage>(new GridFsFileStorage(storageOptions))
+            .AddSingleton(clock).AddSingleton(publisher).AddSingleton<IExternalRagDelivery>(new ControlledRagDelivery { Enabled = false })
+            .AddSingleton<IFileStorage>(new GridFsFileStorage(storageOptions))
             .AddSingleton(new FileProgressMirror(storageOptions)).BuildServiceProvider();
     }
 
@@ -125,6 +205,19 @@ public sealed class FileDeliveryTests(FileFixture fixture)
     private sealed class CleanScanner : IVirusScanner
     {
         public Task<VirusScanResult> ScanAsync(Stream content, CancellationToken cancellationToken) => Task.FromResult(VirusScanResult.Clean);
+    }
+
+    private sealed class ControlledRagDelivery : IExternalRagDelivery
+    {
+        public bool Enabled { get; set; } = true;
+        public Guid? FailedId { get; set; }
+        public List<ExternalRagNotification> Attempts { get; } = [];
+        public Task DeliverAsync(ExternalRagNotification notification, CancellationToken cancellationToken)
+        {
+            Attempts.Add(notification);
+            if (notification.MessageId == FailedId) throw new IOException("Controlled unavailable external RAG.");
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class ControlledPublisher : IMessagePublisher
