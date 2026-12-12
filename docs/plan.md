@@ -279,40 +279,49 @@ Backend HTTP delivery defaults to disabled until these prerequisites are impleme
 ## Phase 5: API Gateway & Integration (Week 5)
 
 ### 5.1 YARP API Gateway
-- [ ] Create `CRA.ApiGateway` project
-- [ ] Configure `Program.cs` with YARP ReverseProxy
-- [ ] **Routes** (per architecture):
-  - [ ] `/api/auth/**` → Auth Service
-  - [ ] `/api/chat/**` → Chat Service
-  - [ ] `/api/rag/**` → RAG Service
-  - [ ] `/api/files/**` → File Service
-  - [ ] `/hubs/chat` → Chat Service (WebSockets enabled)
-- [ ] **Clusters**: Define destinations for each service
-- [ ] **Authentication**: JWT validation policy (shared key/authority)
-- [ ] **Rate Limiting**: Fixed window policies per route
-- [ ] **CORS**: Configure for frontend origin
-- [ ] **Health Checks**: Aggregate health from all services
-- [ ] **Request Logging**: Correlation ID propagation
+- [x] Create `CRA.ApiGateway` project
+- [x] Configure `Program.cs` with YARP ReverseProxy
+- [x] **Routes** (architecture updated by ADRs 0004/0005):
+  - [x] `/api/auth/**` → Auth Service; anonymous OTP send/verify and refresh POST exceptions
+  - [x] `/api/chat/**` → Chat Service
+  - [x] `POST /api/rag/ask` → external Python RAG; unpublished ingestion/admin routes stay private
+  - [x] `/api/files/**` → File Service; `/api/files/internal/**` excluded
+  - [x] `/hubs/chat` plus negotiation/transport subpaths → Chat Service (WebSockets and SSE)
+- [x] **Clusters**: Define destinations for each service
+- [x] **Authentication**: RS256 JWT issuer/audience/signature/lifetime/subject validation and public-key rotation
+- [x] **Rate Limiting**: Bounded fixed-window policies per route and validated subject/anonymous peer IP
+- [x] **CORS**: Exact configured frontend origins; explicit hub origin checks
+- [x] **Health Checks**: Separate liveness and bounded aggregate readiness from all destinations
+- [x] **Request Logging**: Safe correlation ID propagation; query-token and sensitive URL redaction
 
 ### 5.2 Service-to-Service Communication
-- [ ] Configure service discovery (static in docker-compose, DNS in K8s)
-- [ ] Add resilience: Polly policies (retry, circuit breaker, timeout)
-- [ ] Configure HttpClient factories with policies
-- [ ] Add distributed tracing headers propagation
+- [x] Configure static Compose service names and configurable cluster origins resolved through normal service DNS; K8s manifests remain Phase 8
+- [x] Add bounded HTTP retry, circuit-breaker, concurrency and timeout policies; automatic retries only for GET/HEAD
+- [x] Configure HttpClient factories with policies, retaining typed-client deadlines and durable outbox retry semantics
+- [x] Add distributed HTTP tracing/header propagation; live RabbitMQ trace validation remains Phase 7
 
 ### 5.3 Cross-Cutting Concerns
-- [ ] **Global Exception Handling**: Consistent error format across services
-- [ ] **Correlation IDs**: Middleware to generate/propagate `X-Correlation-ID`
-- [ ] **API Versioning**: Strategy for future versions
-- [ ] **Security Headers**: HSTS, CSP, etc.
+- [x] **Global Exception Handling**: Sanitized shared ProblemDetails with consistent correlation/trace identity
+- [x] **Correlation IDs**: Middleware to validate/generate/propagate `X-Correlation-ID`
+- [x] **API Versioning**: Existing routes are v1; explicit additive `/api/v2/...` routes and compatibility overlap for breaking contracts ([ADR 0005](adr/0005-gateway-and-local-integration.md))
+- [x] **Security Headers**: HSTS/HTTPS, CSP/nosniff/frame/referrer restrictions and explicit trusted proxies
 
 ### 5.4 Docker Compose - Full Stack
-- [ ] Update `docker-compose.yml` to include all 4 services + Gateway
-- [ ] Configure service dependencies and startup order
-- [ ] Add environment variables for all services
-- [ ] Test full stack: `docker-compose up -d`
-- [ ] Verify inter-service communication works
-- [ ] Test end-to-end flow: Upload → Process → Chat → RAG
+- [x] Update root `docker-compose.yml` to include Auth/Chat/File/Gateway and private infrastructure; fourth bounded context remains the configurable external Python RAG per ADR 0004
+- [x] Configure dependencies/startup order, authenticated MongoDB replica-set initialization, isolated database accounts and explicit migration jobs
+- [x] Add actual service environment mappings, generated file-backed secrets, localhost TLS and container resource restrictions
+- [x] Validate Compose configuration, bootstrap secret generation, pinned image manifests and shell syntax
+- [ ] Build container images and test full stack: `docker compose up -d` (Docker socket access denied in this environment)
+- [ ] Verify live Compose inter-service communication and daemon health checks
+- [ ] Test live end-to-end flow: Upload → Process → Chat → external Python RAG (requires the external APIs/private indexes and runtime prerequisites in Phase 4)
+
+Implementation notes (2026-12-12):
+- Preserved the existing project boundaries and external Python RAG ownership. [ADR 0005](adr/0005-gateway-and-local-integration.md), [Gateway runbook](../src/CRA.ApiGateway/README.md) and [Docker runbook](../src/docker/README.md) describe routes, trust, versioning, limits, secrets, migrations and outstanding operational gates.
+- Gateway functional tests use real YARP and controlled HTTP/WebSocket/SSE destinations; shared transport tests cover sanitized errors, proxy trust, correlation, privacy and safe HTTP resilience. Tests caught unsafe-method retries on transport exceptions/timeouts in the pinned helper behavior; the final predicate reads the original request from the resilience context and allows only GET/HEAD retries for every outcome.
+- Local stack deploys no .NET RAG scaffold or model containers. File HTTP ingestion remains disabled, and gateway readiness fails until the configured external RAG `/ready` succeeds. Redis provisioning does not claim a SignalR backplane or distributed edge rate limiting.
+- The inherited .NET 10 RC2 SDK is preserved. The added stable `Microsoft.Extensions.Http.Resilience` 9.5.0 dependency is centrally pinned. NuGet audit still reports the inherited SharpCompress 0.30.1 advisory (GHSA-6c8g-7p36-r338); no new advisory was reported for HTTP resilience.
+- Final verification: solution restore and build passed (0 warnings/errors); solution formatting verification and `git diff --check` passed; solution `dotnet test --no-build --no-restore` passed **406/406** cases: Auth **98**, Chat **85**, File **146**, Gateway **45**, shared transport **32**, zero failed/skipped. TRX counters and every individual result record were checked; the unused RAG scaffold contains zero tests. Real disposable PostgreSQL 18.7/MongoDB 7.0.50 replica-set instances supported service verification.
+- Release publishing and EF idempotent SQL generation passed for Auth/Chat/File. Compose normal/migration profiles, secret generation/TLS/PFX/nonoverwrite checks, entrypoint JWT/secret mappings, shell/JS syntax and official image manifest pins passed. Docker build/up, live broker/scanner behavior and live Python/model quality remain unverified; controlled backend endpoints and disposable stores do not establish those outcomes.
 
 ---
 
@@ -411,6 +420,7 @@ Backend HTTP delivery defaults to disabled until these prerequisites are impleme
 | Auth identity, credentials, and registration delivery | Phone hashing, distributed OTP, refresh rotation, event privacy | ☑ Resolved | [ADR 0001](adr/0001-auth-security-and-consistency.md): keyed phone lookup, PostgreSQL coordination, RS256, token families, transactional outbox |
 | Chat authority, ordering and durable delivery | MongoDB source of truth, projection replay, stream races and tombstones | ☑ Resolved | [ADR 0002](adr/0002-chat-authority-and-delivery.md) |
 | File quarantine, authority and ingestion ownership | SQL metadata/work/outbox, immutable GridFS, tokenizer owner, deletion | ☑ Resolved | [ADR 0003](adr/0003-file-quarantine-and-ingestion.md) |
+| Gateway boundary, HTTP policies and local stack | Route exemptions, private operations, retry/trust/versioning and external RAG deployment | ☑ Backend resolved; live stack pending | [ADR 0005](adr/0005-gateway-and-local-integration.md) |
 | CRA dataset ingestion | One-time bulk vs incremental | ☐ Pending | |
 | RAG service ownership | New .NET service vs existing external Python service | ☑ Resolved | [ADR 0004](adr/0004-external-python-rag-integration.md): existing Python owns RAG; backend-only HTTP/event integration |
 | Persian text normalization | Hazm, custom, none | ☐ Pending | |
@@ -429,7 +439,7 @@ Phase 1: Auth Service              [x] [x] [x] [x] [x]  5/5
 Phase 2: Chat Service              [x] [x] [x] [x] [x]  5/5
 Phase 3: File Service              [x] [x] [x] [x] [x]  5/5
 Phase 4: External RAG (backend)    [x] [x] [x] [x] [x]  5/5; external prerequisites pending
-Phase 5: API Gateway & Integration [ ] [ ] [ ] [ ] [ ]  0/5
+Phase 5: API Gateway & Integration [x] [x] [x] [ ]      3/4; Compose assets complete, live stack/external acceptance pending
 Phase 6: CRA Dataset Ingestion     [ ] [ ]             0/2
 Phase 7: Testing & Observability   [ ] [ ] [ ] [ ] [ ]  0/5
 Phase 8: Deployment Preparation    [ ] [ ] [ ] [ ]      0/4

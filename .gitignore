@@ -1,2 +1,13 @@
 
 .dotnet/
+
+# Local credentials and generated build/verification output
+.env
+.env.*
+!.env.example
+src/.docker/
+**/bin/
+**/obj/
+**/TestResults/
+*.trx
+*.binlog

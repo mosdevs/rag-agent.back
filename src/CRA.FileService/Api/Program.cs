@@ -2,7 +2,6 @@ using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
 using CRA.FileService.Api.Authentication;
 using CRA.FileService.Api.Controllers;
-using CRA.FileService.Api.Middleware;
 using CRA.FileService.Application;
 using CRA.FileService.Infrastructure;
 using CRA.Shared.Messaging;
@@ -24,15 +23,14 @@ builder.Services.AddSharedMessaging(builder.Configuration, CRA.FileService.Infra
 builder.Services.AddSharedObservability(builder.Configuration, "CRA.FileService");
 builder.Services.AddFileAuthentication(builder.Configuration);
 builder.Services.AddHealthChecks().AddCheck<CRA.FileService.Api.Health.FileReadiness>("file-storage", tags: ["ready"]);
-builder.Services.AddProblemDetails();
-builder.Services.AddExceptionHandler<FileExceptionHandler>();
+builder.Services.AddSharedApi();
 builder.Services.AddControllers().AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.Configure<ApiBehaviorOptions>(options => options.InvalidModelStateResponseFactory = context =>
     new BadRequestObjectResult(new ValidationProblemDetails(new Dictionary<string, string[]> { ["request"] = ["The request is invalid."] })
     {
         Status = 400,
         Title = "Invalid request",
-        Extensions = { ["traceId"] = context.HttpContext.TraceIdentifier }
+        Extensions = { ["traceId"] = context.HttpContext.TraceIdentifier, ["correlationId"] = context.HttpContext.TraceIdentifier }
     }));
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
@@ -56,16 +54,16 @@ builder.Services.AddRateLimiter(options =>
 var origins = builder.Configuration.GetSection("File:AllowedOrigins").Get<string[]>() ?? [];
 builder.Services.AddCors(options => options.AddPolicy("files", policy =>
 {
-    if (origins.Length > 0) policy.WithOrigins(origins).WithMethods("GET", "POST", "DELETE").WithHeaders("Authorization", "Content-Type");
+    if (origins.Length > 0) policy.WithOrigins(origins).WithMethods("GET", "POST", "DELETE")
+        .WithHeaders("Authorization", "Content-Type", "X-Correlation-ID").WithExposedHeaders("X-Correlation-ID", "Retry-After");
 }));
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = FilesController.MaximumRequestBytes);
 // File names, resource queries and credentials are excluded from routine request URL logging.
 builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 var app = builder.Build();
-app.UseExceptionHandler();
-app.UseStatusCodePages();
+app.UseSharedApi();
 if (!app.Environment.IsDevelopment()) app.UseHsts();
-app.UseHttpsRedirection();
+app.UseWhen(context => context.Request.Path != "/live" && context.Request.Path != "/ready", branch => branch.UseHttpsRedirection());
 app.UseRouting();
 app.UseCors("files");
 app.UseAuthentication();

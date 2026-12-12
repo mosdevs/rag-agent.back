@@ -9,13 +9,15 @@ internal sealed class ChatReadiness(ChatMongoStore store, IServiceScopeFactory s
 {
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
     {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
         try
         {
-            await store.Database.RunCommandAsync<BsonDocument>(new BsonDocument("ping", 1), cancellationToken: cancellationToken).ConfigureAwait(false);
+            await store.Database.RunCommandAsync<BsonDocument>(new BsonDocument("ping", 1), cancellationToken: deadline.Token).ConfigureAwait(false);
             using var scope = scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<ChatDbContext>();
-            return await db.Database.CanConnectAsync(cancellationToken).ConfigureAwait(false) &&
-                !(await db.Database.GetPendingMigrationsAsync(cancellationToken).ConfigureAwait(false)).Any()
+            return await db.Database.CanConnectAsync(deadline.Token).ConfigureAwait(false) &&
+                !(await db.Database.GetPendingMigrationsAsync(deadline.Token).ConfigureAwait(false)).Any()
                 ? HealthCheckResult.Healthy() : HealthCheckResult.Unhealthy("Chat projections require migration or recovery.");
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)

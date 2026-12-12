@@ -1,6 +1,5 @@
 using System.Text.Json.Serialization;
 using CRA.AuthService.Api.Authentication;
-using CRA.AuthService.Api.Middleware;
 using CRA.AuthService.Api.RateLimiting;
 using CRA.AuthService.Application;
 using CRA.AuthService.Infrastructure;
@@ -26,9 +25,7 @@ builder.Services.AddSharedObservability(builder.Configuration, "CRA.AuthService"
 builder.Services.AddAuthBearerAuthentication();
 builder.Services.AddAuthRateLimiting();
 builder.Services.AddAuthorization();
-builder.Services.AddProblemDetails(options => options.CustomizeProblemDetails = context =>
-    context.ProblemDetails.Extensions["traceId"] = context.HttpContext.TraceIdentifier);
-builder.Services.AddExceptionHandler<AuthExceptionHandler>();
+builder.Services.AddSharedApi();
 builder.Services.AddControllers()
     .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.Configure<ApiBehaviorOptions>(options =>
@@ -38,7 +35,7 @@ builder.Services.Configure<ApiBehaviorOptions>(options =>
     {
         Status = StatusCodes.Status400BadRequest,
         Title = "Invalid request",
-        Extensions = { ["traceId"] = context.HttpContext.TraceIdentifier }
+        Extensions = { ["traceId"] = context.HttpContext.TraceIdentifier, ["correlationId"] = context.HttpContext.TraceIdentifier }
     });
 });
 builder.Services.AddEndpointsApiExplorer();
@@ -59,22 +56,18 @@ builder.Services.AddSwaggerGen(options =>
         options.IncludeXmlComments(xmlPath);
     }
 });
-builder.Services.AddHealthChecks().AddNpgSql(
-    services => services.GetRequiredService<IConfiguration>().GetConnectionString("AuthDatabase")
-        ?? throw new InvalidOperationException("ConnectionStrings:AuthDatabase is required."),
-    name: "auth-postgres", tags: ["ready"]);
+builder.Services.AddHealthChecks().AddCheck<CRA.AuthService.Api.Health.AuthReadiness>("auth-postgres", tags: ["ready"]);
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 16 * 1024);
 
 var app = builder.Build();
 
-app.UseExceptionHandler();
-app.UseStatusCodePages();
+app.UseSharedApi();
 if (!app.Environment.IsDevelopment())
 {
     app.UseHsts();
 }
 
-app.UseHttpsRedirection();
+app.UseWhen(context => context.Request.Path != "/live" && context.Request.Path != "/ready", branch => branch.UseHttpsRedirection());
 app.UseRouting();
 app.UseRateLimiter();
 app.UseAuthentication();

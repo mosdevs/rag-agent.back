@@ -29,11 +29,15 @@ public static class DependencyInjection
         IConfiguration configuration,
         string serviceName)
     {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configuration);
         // Add OpenTelemetry logging
         services.AddLogging(loggingBuilder =>
         {
+            loggingBuilder.AddJsonConsole(options => options.IncludeScopes = true);
             loggingBuilder.AddOpenTelemetry(options =>
             {
+                options.IncludeScopes = true;
                 options.SetResourceBuilder(OpenTelemetry.Resources.ResourceBuilder.CreateDefault()
                     .AddService(serviceName))
                     .AddOtlpExporter();
@@ -75,41 +79,52 @@ public static class DependencyInjection
     /// </summary>
     private static IServiceCollection AddServiceDefaults(this IServiceCollection services, IConfiguration configuration)
     {
-        // Add Redis distributed caching with Aspire
-        services.AddStackExchangeRedisCache(options =>
+        // Services own their data stores. Only explicit shared dependencies belong in readiness.
+        var redis = configuration.GetConnectionString("redis") ?? configuration["Redis:ConnectionString"];
+        if (!string.IsNullOrWhiteSpace(redis))
         {
-            var connectionString = configuration.GetConnectionString("redis")
-                ?? configuration["Redis:ConnectionString"]
-                ?? "localhost:6379";
-            options.Configuration = connectionString;
-            options.InstanceName = "CRA";
-        });
-
-        services.AddSingleton(_ => new RabbitMqHealthCheckConnection(
-            configuration.GetConnectionString("rabbitmq") ?? "amqp://cra:cra_dev@localhost:5672"));
-
-        // Add health checks
-        services.AddHealthChecks()
-            .AddNpgSql(configuration.GetConnectionString("postgres") ?? "Host=localhost;Database=cra_chatbot;Username=cra;Password=cra_dev")
-            .AddMongoDb(configuration.GetConnectionString("mongodb") ?? "mongodb://cra:cra_dev@localhost:27017")
-            .AddRabbitMQ(serviceProvider => serviceProvider.GetRequiredService<RabbitMqHealthCheckConnection>().GetConnectionAsync())
-            .AddRedis(configuration.GetConnectionString("redis") ?? "localhost:6379");
+            services.AddStackExchangeRedisCache(options =>
+            {
+                options.Configuration = redis;
+                options.InstanceName = "CRA";
+            });
+            services.AddHealthChecks().AddRedis(redis, name: "redis", tags: ["ready"], timeout: TimeSpan.FromSeconds(3));
+        }
+        var rabbit = configuration.GetConnectionString("rabbitmq");
+        if (!string.IsNullOrWhiteSpace(rabbit))
+        {
+            services.AddSingleton(_ => new RabbitMqHealthCheckConnection(rabbit));
+            services.AddHealthChecks().AddRabbitMQ(
+                serviceProvider => serviceProvider.GetRequiredService<RabbitMqHealthCheckConnection>().GetConnectionAsync(),
+                name: "rabbitmq", tags: ["ready"], timeout: TimeSpan.FromSeconds(3));
+        }
 
         return services;
     }
 
     private sealed class RabbitMqHealthCheckConnection(string connectionString) : IAsyncDisposable
     {
-        private readonly ConnectionFactory _factory = new() { Uri = new Uri(connectionString) };
+        private readonly ConnectionFactory _factory = new()
+        {
+            Uri = new Uri(connectionString),
+            RequestedConnectionTimeout = TimeSpan.FromSeconds(3),
+            HandshakeContinuationTimeout = TimeSpan.FromSeconds(3)
+        };
         private readonly SemaphoreSlim _connectionLock = new(1, 1);
         private IConnection? _connection;
 
         public async Task<IConnection> GetConnectionAsync()
         {
-            await _connectionLock.WaitAsync().ConfigureAwait(false);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await _connectionLock.WaitAsync(deadline.Token).ConfigureAwait(false);
             try
             {
-                _connection ??= await _factory.CreateConnectionAsync().ConfigureAwait(false);
+                if (_connection is not null && !_connection.IsOpen)
+                {
+                    await _connection.DisposeAsync().ConfigureAwait(false);
+                    _connection = null;
+                }
+                _connection ??= await _factory.CreateConnectionAsync(deadline.Token).ConfigureAwait(false);
                 return _connection;
             }
             finally

@@ -301,6 +301,8 @@ record DocumentIngested(Guid DocumentId, int ChunkCount, DateTimeOffset Timestam
 
 ## API Gateway (YARP) Configuration
 
+**Accepted integration update (2026-12-12):** [ADR 0005](adr/0005-gateway-and-local-integration.md) and the [Gateway runbook](../src/CRA.ApiGateway/README.md) supersede this illustrative configuration: anonymous OTP/refresh POST routes, hub negotiation and transport subpaths, private File/RAG operations, exact external RAG ask route, explicit proxy trust and shared HTTP policies are implemented. The root Compose file includes the service-owned [local stack](../src/docker/README.md); external Python deployment and live full-stack acceptance remain pending.
+
 ```json
 {
   "ReverseProxy": {

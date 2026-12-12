@@ -39,11 +39,23 @@ public static class TracingConfiguration
             .AddAspNetCoreInstrumentation(options =>
             {
                 options.RecordException = false;
-                options.Filter = context => !IsHealthCheckPath(context.Request.Path);
+                options.Filter = context => !IsHealthCheckPath(context.Request.Path) &&
+                    !context.Request.Path.StartsWithSegments("/hubs/chat");
+                options.EnrichWithHttpRequest = (activity, request) =>
+                {
+                    // Query strings can carry hub credentials or user filenames.
+                    activity.SetTag("http.url", $"{request.Scheme}://{request.Host}{request.PathBase}{request.Path}");
+                    activity.SetTag("url.query", null);
+                };
             })
             .AddHttpClientInstrumentation(options =>
             {
                 options.RecordException = false;
+                options.EnrichWithHttpRequestMessage = (activity, request) =>
+                {
+                    activity.SetTag("http.url", request.RequestUri?.GetLeftPart(UriPartial.Path));
+                    activity.SetTag("url.query", null);
+                };
             })
             .AddEntityFrameworkCoreInstrumentation(options =>
             {
@@ -52,6 +64,7 @@ public static class TracingConfiguration
             })
             .AddMassTransitInstrumentation()
             .AddSource(ActivitySource.Name)
+            .AddProcessor(new HttpPrivacyProcessor())
             .AddOtlpExporter();
 
         configure?.Invoke(builder);

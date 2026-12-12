@@ -3,7 +3,6 @@ using System.Threading.RateLimiting;
 using CRA.ChatService.Api.Authentication;
 using CRA.ChatService.Api.Hubs;
 using CRA.ChatService.Api.Health;
-using CRA.ChatService.Api.Middleware;
 using CRA.ChatService.Application;
 using CRA.ChatService.Application.Interfaces;
 using CRA.ChatService.Infrastructure;
@@ -13,7 +12,6 @@ using CRA.Shared.Observability;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
-using OpenTelemetry.Trace;
 
 var builder = WebApplication.CreateBuilder(args.Where(argument => argument != "--rebuild-chat-projections").ToArray());
 builder.Services.AddChatApplication();
@@ -37,15 +35,14 @@ builder.Services.AddHttpClient<IRagClient, RagHttpClient>((services, client) =>
     client.BaseAddress = new Uri(services.GetRequiredService<IOptions<RagClientOptions>>().Value.BaseUrl);
     client.Timeout = TimeSpan.FromMinutes(2);
 }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
-builder.Services.AddProblemDetails();
-builder.Services.AddExceptionHandler<ChatExceptionHandler>();
+builder.Services.AddSharedApi();
 builder.Services.AddControllers().AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.Configure<ApiBehaviorOptions>(options => options.InvalidModelStateResponseFactory = context =>
     new BadRequestObjectResult(new ValidationProblemDetails(new Dictionary<string, string[]> { ["request"] = ["The request is invalid."] })
     {
         Status = 400,
         Title = "Invalid request",
-        Extensions = { ["traceId"] = context.HttpContext.TraceIdentifier }
+        Extensions = { ["traceId"] = context.HttpContext.TraceIdentifier, ["correlationId"] = context.HttpContext.TraceIdentifier }
     }));
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
@@ -66,14 +63,13 @@ builder.Services.AddRateLimiter(options =>
 var origins = builder.Configuration.GetSection("Chat:AllowedOrigins").Get<string[]>() ?? [];
 builder.Services.AddCors(options => options.AddPolicy("chat", policy =>
 {
-    if (origins.Length > 0) policy.WithOrigins(origins).WithMethods("GET", "POST", "PUT", "DELETE").WithHeaders("Authorization", "Content-Type", "X-SignalR-User-Agent").AllowCredentials();
+    if (origins.Length > 0) policy.WithOrigins(origins).WithMethods("GET", "POST", "PUT", "DELETE")
+        .WithHeaders("Authorization", "Content-Type", "X-Correlation-ID", "X-SignalR-User-Agent")
+        .WithExposedHeaders("X-Correlation-ID", "Retry-After").AllowCredentials();
 }));
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 64 * 1024);
 // Hub query credentials must not appear in request logs or automatic URL spans.
 builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
-builder.Services.AddOpenTelemetry().WithTracing(tracing => tracing.AddAspNetCoreInstrumentation(options =>
-    options.Filter = context => !context.Request.Path.StartsWithSegments("/hubs/chat") &&
-        context.Request.Path != "/ready" && context.Request.Path != "/live"));
 
 var app = builder.Build();
 if (args.Contains("--rebuild-chat-projections", StringComparer.Ordinal))
@@ -86,10 +82,9 @@ if (args.Contains("--rebuild-chat-projections", StringComparer.Ordinal))
         .RebuildAsync(CancellationToken.None).ConfigureAwait(false);
     return;
 }
-app.UseExceptionHandler();
-app.UseStatusCodePages();
+app.UseSharedApi();
 if (!app.Environment.IsDevelopment()) app.UseHsts();
-app.UseHttpsRedirection();
+app.UseWhen(context => context.Request.Path != "/live" && context.Request.Path != "/ready", branch => branch.UseHttpsRedirection());
 app.UseRouting();
 app.UseCors("chat");
 // WebSockets bypass browser CORS, so check the configured Origin explicitly as well.

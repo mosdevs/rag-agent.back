@@ -1,0 +1,293 @@
+name: cra-backend
+
+x-backend: &backend
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: [/tmp:rw,noexec,nosuid,size=128m,mode=1777]
+  pids_limit: 256
+  mem_limit: 768m
+  cpus: 2
+  networks: [backend]
+
+x-jwt: &jwt
+  JWT_ISSUER: ${JWT_ISSUER:-cra-auth}
+  JWT_AUDIENCE: ${JWT_AUDIENCE:-cra-services}
+  JWT_KEY_ID: ${JWT_KEY_ID:-auth-signing-key-1}
+
+services:
+  postgres:
+    image: postgres:17.7-bookworm@sha256:86e0b703649d7a792bd9243ee28afc9d8f7c6b2b5638077c9d6882d4d472bbfd
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: cra_admin
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_admin_password
+    secrets: [postgres_admin_password, auth_db_password, chat_db_password, files_db_password]
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init.sh:/docker-entrypoint-initdb.d/10-services.sh:ro
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -h 127.0.0.1 -U cra_admin -d postgres]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [backend]
+
+  mongodb:
+    image: mongo:7.0.50@sha256:3210401160ca092340cc794e2c26a428032b9b7b17cefc96a7e347d894bb1e02
+    restart: unless-stopped
+    entrypoint: [/bin/bash, /bootstrap/entrypoint.sh]
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: cra_admin
+      MONGO_INITDB_ROOT_PASSWORD_FILE: /run/secrets/mongo_admin_password
+    secrets: [mongo_admin_password, mongo_replica_key]
+    volumes:
+      - mongo_data:/data/db
+      - mongo_config:/data/configdb
+      - ./mongodb/entrypoint.sh:/bootstrap/entrypoint.sh:ro
+    healthcheck:
+      test: [CMD, mongosh, --host, mongodb, --quiet, --eval, "quit(db.adminCommand({ping:1}).ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+    networks: [backend]
+
+  mongo-init:
+    image: mongo:7.0.50@sha256:3210401160ca092340cc794e2c26a428032b9b7b17cefc96a7e347d894bb1e02
+    restart: "no"
+    user: mongodb
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp:rw,noexec,nosuid,size=32m,mode=1777]
+    environment:
+      HOME: /tmp
+      MONGOSH_DISABLE_TELEMETRY: "1"
+    depends_on:
+      mongodb: {condition: service_healthy}
+    entrypoint: [mongosh, --host, mongodb, --quiet, /bootstrap/init-replica.js]
+    secrets: [mongo_admin_password, chat_mongo_password, file_mongo_password]
+    volumes: [./mongodb/init-replica.js:/bootstrap/init-replica.js:ro]
+    networks: [backend]
+
+  rabbitmq:
+    image: rabbitmq:3.13.7-management@sha256:e582c0bc7766f3342496d8485efb5a1df782b5ce3886ad017e2eaae442311f69
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: cra
+    entrypoint: [/bin/sh, -ec, 'export RABBITMQ_DEFAULT_PASS="$$(cat /run/secrets/rabbitmq_password)"; exec /usr/local/bin/docker-entrypoint.sh rabbitmq-server']
+    secrets: [rabbitmq_password]
+    volumes: [rabbitmq_data:/var/lib/rabbitmq]
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, -q, ping]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    networks: [backend]
+
+  redis:
+    image: redis:7.4.7-alpine@sha256:02f2cc4882f8bf87c79a220ac958f58c700bdec0dfb9b9ea61b62fb0e8f1bfcf
+    restart: unless-stopped
+    user: redis
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp:rw,noexec,nosuid,size=8m,mode=1777]
+    entrypoint: [/bin/sh, -ec, 'umask 077; printf "appendonly yes\ndir /data\nrequirepass %s\n" "$$(cat /run/secrets/redis_password)" > /tmp/redis.conf; exec redis-server /tmp/redis.conf']
+    secrets: [redis_password]
+    volumes: [redis_data:/data]
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$$(cat /run/secrets/redis_password)" redis-cli --no-auth-warning ping | grep -q PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [backend]
+
+  clamav:
+    image: clamav/clamav:1.4.3@sha256:75fb5fd95fcbe1d7e6d240c369c1572b686ee2c95949d1042b5148de8eddebb4
+    restart: unless-stopped
+    volumes:
+      - clamav_data:/var/lib/clamav
+      - ./clamav/clamd.conf:/etc/clamav/clamd.conf:ro
+    healthcheck:
+      test: [CMD, clamdscan, --ping, "1"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 180s
+    mem_limit: 2g
+    networks: [backend, clamav_egress]
+
+  auth-migrate:
+    profiles: [migrations]
+    build:
+      context: ../..
+      dockerfile: src/docker/Dockerfile
+      target: migrations
+      args: {SERVICE: AuthService}
+    environment: {PGHOST: postgres, PGUSER: cra_auth, PGDATABASE: cra_auth}
+    secrets: [{source: auth_db_password, target: database_password}]
+    depends_on:
+      postgres: {condition: service_healthy}
+    networks: [backend]
+
+  chat-migrate:
+    profiles: [migrations]
+    build:
+      context: ../..
+      dockerfile: src/docker/Dockerfile
+      target: migrations
+      args: {SERVICE: ChatService}
+    environment: {PGHOST: postgres, PGUSER: cra_chat, PGDATABASE: cra_chat}
+    secrets: [{source: chat_db_password, target: database_password}]
+    depends_on:
+      postgres: {condition: service_healthy}
+    networks: [backend]
+
+  file-migrate:
+    profiles: [migrations]
+    build:
+      context: ../..
+      dockerfile: src/docker/Dockerfile
+      target: migrations
+      args: {SERVICE: FileService}
+    environment: {PGHOST: postgres, PGUSER: cra_files, PGDATABASE: cra_files}
+    secrets: [{source: files_db_password, target: database_password}]
+    depends_on:
+      postgres: {condition: service_healthy}
+    networks: [backend]
+
+  auth-service:
+    <<: *backend
+    build:
+      context: ../..
+      dockerfile: src/docker/Dockerfile
+      target: runtime
+      args: {SERVICE: AuthService}
+    environment:
+      <<: *jwt
+      AllowedHosts: localhost;auth-service
+      Auth__Sms__TemplateId: ${SMS_IR_TEMPLATE_ID:-136721}
+      Auth__Sms__BaseUrl: https://api.sms.ir
+      Api__TrustedProxies__0: ${GATEWAY_INTERNAL_IP:-172.30.80.10}
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Username: cra
+    secrets: [auth_signing_key, phone_hash_key, otp_hash_key, sms_api_key, auth_db_password, rabbitmq_password]
+    networks: [backend, auth_egress]
+    depends_on:
+      postgres: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+
+  chat-service:
+    <<: *backend
+    build:
+      context: ../..
+      dockerfile: src/docker/Dockerfile
+      target: runtime
+      args: {SERVICE: ChatService}
+    environment:
+      <<: *jwt
+      AllowedHosts: localhost;chat-service
+      Chat__AllowedOrigins__0: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      Chat__Rag__BaseUrl: ${RAG_ORIGIN:-https://rag.example.invalid/}
+      Api__TrustedProxies__0: ${GATEWAY_INTERNAL_IP:-172.30.80.10}
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Username: cra
+    secrets: [auth_public_key, chat_db_password, chat_mongo_password, rabbitmq_password]
+    networks: [backend, chat_egress]
+    depends_on:
+      postgres: {condition: service_healthy}
+      mongo-init: {condition: service_completed_successfully}
+      rabbitmq: {condition: service_healthy}
+
+  file-service:
+    <<: *backend
+    build:
+      context: ../..
+      dockerfile: src/docker/Dockerfile
+      target: runtime
+      args: {SERVICE: FileService}
+    environment:
+      <<: *jwt
+      AllowedHosts: localhost;file-service
+      File__AllowedOrigins__0: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      File__Rag__Enabled: "false"
+      ClamAv__Endpoint: tcp://clamav:3310
+      Api__TrustedProxies__0: ${GATEWAY_INTERNAL_IP:-172.30.80.10}
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Username: cra
+    secrets: [auth_public_key, files_db_password, file_mongo_password, rabbitmq_password]
+    networks: [backend, file_egress]
+    tmpfs: [/tmp:rw,noexec,nosuid,size=512m,mode=1777]
+    mem_limit: 1536m
+    depends_on:
+      postgres: {condition: service_healthy}
+      mongo-init: {condition: service_completed_successfully}
+      rabbitmq: {condition: service_healthy}
+      clamav: {condition: service_healthy}
+
+  gateway:
+    <<: *backend
+    build:
+      context: ../..
+      dockerfile: src/docker/Dockerfile
+      target: runtime
+      args: {SERVICE: ApiGateway}
+    environment:
+      <<: *jwt
+      AllowedHosts: localhost;gateway
+      ASPNETCORE_HTTPS_PORTS: "8443"
+      Kestrel__Certificates__Default__Path: /run/secrets/gateway_tls
+      Gateway__AllowedOrigins__0: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      ReverseProxy__Clusters__rag__Destinations__d1__Address: ${RAG_ORIGIN:-https://rag.example.invalid/}
+    ports: [127.0.0.1:8443:8443]
+    secrets: [auth_public_key, gateway_tls_password, {source: gateway_tls, target: gateway_tls}]
+    networks:
+      backend: {ipv4_address: '${GATEWAY_INTERNAL_IP:-172.30.80.10}'}
+      gateway_egress:
+    depends_on:
+      auth-service: {condition: service_healthy}
+      chat-service: {condition: service_healthy}
+      file-service: {condition: service_healthy}
+
+volumes:
+  postgres_data:
+  mongo_data:
+  mongo_config:
+  rabbitmq_data:
+  redis_data:
+  clamav_data:
+
+networks:
+  backend:
+    internal: true
+    ipam:
+      config: [{subnet: '${BACKEND_SUBNET:-172.30.80.0/24}'}]
+  auth_egress:
+  chat_egress:
+  file_egress:
+  gateway_egress:
+  clamav_egress:
+
+secrets:
+  postgres_admin_password: {file: '${CRA_SECRET_DIRECTORY:-../.docker/secrets}/postgres_admin_password'}
+  auth_db_password: {file: '${CRA_SECRET_DIRECTORY:-../.docker/secrets}/auth_db_password'}
+  chat_db_password: {file: '${CRA_SECRET_DIRECTORY:-../.docker/secrets}/chat_db_password'}
+  files_db_password: {file: '${CRA_SECRET_DIRECTORY:-../.docker/secrets}/files_db_password'}
+  mongo_admin_password: {file: '${CRA_SECRET_DIRECTORY:-../.docker/secrets}/mongo_admin_password'}
+  mongo_replica_key: {file: '${CRA_SECRET_DIRECTORY:-../.docker/secrets}/mongo_replica_key'}
+  chat_mongo_password: {file: '${CRA_SECRET_DIRECTORY:-../.docker/secrets}/chat_mongo_password'}
+  file_mongo_password: {file: '${CRA_SECRET_DIRECTORY:-../.docker/secrets}/file_mongo_password'}
+  rabbitmq_password: {file: '${CRA_SECRET_DIRECTORY:-../.docker/secrets}/rabbitmq_password'}
+  redis_password: {file: '${CRA_SECRET_DIRECTORY:-../.docker/secrets}/redis_password'}
+  auth_signing_key: {file: '${CRA_SECRET_DIRECTORY:-../.docker/secrets}/auth_signing_key'}
+  auth_public_key: {file: '${CRA_SECRET_DIRECTORY:-../.docker/secrets}/auth_public_key'}
+  phone_hash_key: {file: '${CRA_SECRET_DIRECTORY:-../.docker/secrets}/phone_hash_key'}
+  otp_hash_key: {file: '${CRA_SECRET_DIRECTORY:-../.docker/secrets}/otp_hash_key'}
+  sms_api_key: {file: '${CRA_SECRET_DIRECTORY:-../.docker/secrets}/sms_api_key'}
+  gateway_tls_password: {file: '${CRA_SECRET_DIRECTORY:-../.docker/secrets}/gateway_tls_password'}
+  gateway_tls: {file: '${CRA_SECRET_DIRECTORY:-../.docker/secrets}/gateway_tls.pfx'}
