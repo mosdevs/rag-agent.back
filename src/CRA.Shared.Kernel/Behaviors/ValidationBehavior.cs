@@ -64,7 +64,10 @@ public sealed class ValidationBehavior<TRequest, TResponse> : IPipelineBehavior<
         if (responseType.IsGenericType && responseType.GetGenericTypeDefinition() == typeof(Result<>))
         {
             var valueType = responseType.GetGenericArguments()[0];
-            var failMethod = typeof(ResultExtensions).GetMethod(nameof(ResultExtensions.Fail))!
+            var failMethod = typeof(ResultExtensions).GetMethods()
+                .Single(method => method.Name == nameof(ResultExtensions.Fail) && method.IsGenericMethodDefinition
+                    && method.GetParameters() is [{ ParameterType: var parameterType }]
+                    && parameterType == typeof(IEnumerable<Error>))
                 .MakeGenericMethod(valueType);
             return (TResponse)failMethod.Invoke(null, [errors])!;
         }

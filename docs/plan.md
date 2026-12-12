@@ -66,52 +66,59 @@ This plan breaks down the architecture into granular, trackable steps with check
 ## Phase 1: Auth Service (Week 1)
 
 ### 1.1 Domain Layer
-- [ ] Create `User` aggregate root with: `Id`, `PhoneHash`, `PhoneNumber`, `FullName`, `AvatarUrl`, `SettingsJson`, `CreatedAt`, `UpdatedAt`
-- [ ] Create `RefreshToken` entity with: `Id`, `UserId`, `TokenHash`, `ExpiresAt`, `RevokedAt`, `ReplacedByTokenId`
-- [ ] Define domain events: `UserRegistered`
-- [ ] Add value objects: `PhoneNumber` (validation), `UserSettings` (locale, theme)
-- [ ] Implement domain logic: passwordless auth, token rotation rules
+- [x] Create `User` aggregate root with: `Id`, `PhoneHash`, `PhoneNumber`, `FullName`, `AvatarUrl`, `SettingsJson`, `CreatedAt`, `UpdatedAt`
+- [x] Create `RefreshToken` entity with: `Id`, `UserId`, `TokenHash`, `ExpiresAt`, `RevokedAt`, `ReplacedByTokenId`
+- [x] Define domain events: `UserRegistered`
+- [x] Add value objects: `PhoneNumber` (validation), `UserSettings` (locale, theme)
+- [x] Implement domain logic: passwordless auth, token rotation rules
 
 ### 1.2 Application Layer
-- [ ] **Commands**: `SendOtpCommand`, `VerifyOtpCommand`, `RefreshTokenCommand`, `UpdateProfileCommand`
-- [ ] **Queries**: `GetProfileQuery`
-- [ ] **Validators**: FluentValidation rules for each command
-- [ ] **Handlers**: Implement command/query handlers
-- [ ] **DTOs**: Request/Response DTOs for API
-- [ ] **Interfaces**: `IOtpProvider`, `IJwtTokenGenerator`, `IUserRepository`, `IRefreshTokenRepository`
+- [x] **Commands**: `SendOtpCommand`, `VerifyOtpCommand`, `RefreshTokenCommand`, `UpdateProfileCommand`
+- [x] **Queries**: `GetProfileQuery`
+- [x] **Validators**: FluentValidation rules for each command
+- [x] **Handlers**: Implement command/query handlers
+- [x] **DTOs**: Request/Response DTOs for API
+- [x] **Interfaces**: `IOtpProvider`, `IJwtTokenGenerator`, `IUserRepository`, `IRefreshTokenRepository`
 
 ### 1.3 Infrastructure Layer
-- [ ] **EF Core**: `AuthDbContext` with User and RefreshToken configurations
-- [ ] **Migrations**: Create initial migration for Users and RefreshTokens tables
-- [ ] **Repositories**: `UserRepository`, `RefreshTokenRepository`
-- [ ] **sms.ir Integration**: Implement `OtpProvider` with rate limiting (3/min, 10/hour)
-- [ ] **JWT**: RS256 token generation (access 15min, refresh 30 days with rotation)
-- [ ] **Token Storage**: SHA256 hash for refresh tokens in DB
-- [ ] **Event Publishing**: Publish `UserRegistered` event via `IMessagePublisher`
+- [x] **EF Core**: `AuthDbContext` with User and RefreshToken configurations
+- [x] **Migrations**: Create initial migration for Users and RefreshTokens tables
+- [x] **Repositories**: `UserRepository`, `RefreshTokenRepository`
+- [x] **sms.ir Integration**: Implement `OtpProvider` with rate limiting (3/min, 10/hour)
+- [x] **JWT**: RS256 token generation (access 15min, refresh 30 days with rotation)
+- [x] **Token Storage**: SHA256 hash for refresh tokens in DB
+- [x] **Event Publishing**: Publish `UserRegistered` event via `IMessagePublisher`
 
 ### 1.4 API Layer
-- [ ] Create `Program.cs` with:
-  - [ ] JWT Bearer authentication (RS256 validation)
-  - [ ] Rate limiting policies
-  - [ ] MediatR registration
-  - [ ] FluentValidation registration
-  - [ ] EF Core + PostgreSQL
-  - [ ] MassTransit/RabbitMQ
-  - [ ] OpenTelemetry
-- [ ] **Controllers**:
-  - [ ] `POST /api/auth/otp/send` - Send OTP
-  - [ ] `POST /api/auth/otp/verify` - Verify OTP, return tokens
-  - [ ] `POST /api/auth/refresh` - Refresh access token
-  - [ ] `GET /api/auth/profile` - Get current user profile
-  - [ ] `PUT /api/auth/profile` - Update profile
-- [ ] Add Swagger/OpenAPI documentation
-- [ ] Add global exception handling
+- [x] Create `Program.cs` with:
+  - [x] JWT Bearer authentication (RS256 validation)
+  - [x] Rate limiting policies
+  - [x] MediatR registration
+  - [x] FluentValidation registration
+  - [x] EF Core + PostgreSQL
+  - [x] MassTransit/RabbitMQ
+  - [x] OpenTelemetry
+- [x] **Controllers**:
+  - [x] `POST /api/auth/otp/send` - Send OTP
+  - [x] `POST /api/auth/otp/verify` - Verify OTP, return tokens
+  - [x] `POST /api/auth/refresh` - Refresh access token
+  - [x] `GET /api/auth/profile` - Get current user profile
+  - [x] `PUT /api/auth/profile` - Update profile
+- [x] Add Swagger/OpenAPI documentation
+- [x] Add global exception handling
 
 ### 1.5 Auth Service Tests
-- [ ] Unit tests for domain logic
-- [ ] Unit tests for command/query handlers
-- [ ] Integration tests for API endpoints (Testcontainers PostgreSQL)
-- [ ] Contract tests for sms.ir integration (mock)
+- [x] Unit tests for domain logic
+- [x] Unit tests for command/query handlers
+- [x] Integration tests for API endpoints (Testcontainers PostgreSQL)
+- [x] Contract tests for sms.ir integration (mock)
+
+Implementation notes (2026-12-12):
+- Preserved the existing Api/Application/Domain/Infrastructure/Tests boundaries. Security and consistency decisions are recorded in [ADR 0001](adr/0001-auth-security-and-consistency.md); configuration, migration commands, API examples, and operational limits are in [the Auth runbook](../src/CRA.AuthService/README.md).
+- PostgreSQL coordinates per-phone OTP limits and single-use verification across replicas. Refresh reuse revokes its family; registration events use a transactional outbox and the versioned `UserRegisteredV1` contract without phone/name payloads.
+- Final gates passed: solution build (0 warnings/errors), formatting verification, 98 Auth tests (0 failed/skipped), migration application, and EF model/migration parity. The other service test projects remain empty scaffolds.
+- Automated verification uses mocked sms.ir and real disposable PostgreSQL. Live paid SMS and live RabbitMQ delivery were not exercised. The supplied sms.ir credentials are stored only in ignored local configuration.
+- The inherited SDK remains the repository-pinned .NET 10 RC2; this phase does not upgrade the SDK. Remaining pre-existing advisory findings in MongoDB compression and Testcontainers SSH dependencies need compatible dependency upgrades; a direct SharpCompress upgrade was rejected after a driver binary-compatibility check failed.
 
 ---
 
@@ -406,6 +413,7 @@ This plan breaks down the architecture into granular, trackable steps with check
 
 | Decision | Options | Status | Resolution |
 |----------|---------|--------|------------|
+| Auth identity, credentials, and registration delivery | Phone hashing, distributed OTP, refresh rotation, event privacy | ☑ Resolved | [ADR 0001](adr/0001-auth-security-and-consistency.md): keyed phone lookup, PostgreSQL coordination, RS256, token families, transactional outbox |
 | CRA dataset ingestion | One-time bulk vs incremental | ☐ Pending | |
 | Persian text normalization | Hazm, custom, none | ☐ Pending | |
 | Reranker model | BGE-Reranker-v2-M3, none | ☐ Pending | |
@@ -419,7 +427,7 @@ This plan breaks down the architecture into granular, trackable steps with check
 
 ```
 Phase 0: Repository Setup          [ ] [ ] [ ] [ ] [ ]  0/5
-Phase 1: Auth Service              [ ] [ ] [ ] [ ] [ ]  0/5
+Phase 1: Auth Service              [x] [x] [x] [x] [x]  5/5
 Phase 2: Chat Service              [ ] [ ] [ ] [ ] [ ]  0/5
 Phase 3: File Service              [ ] [ ] [ ] [ ] [ ]  0/5
 Phase 4: RAG Service               [ ] [ ] [ ] [ ] [ ]  0/5

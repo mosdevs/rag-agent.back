@@ -62,12 +62,15 @@ public sealed partial class RabbitMqMessagePublisher : IMessagePublisher
             var eventType = typeof(TEvent).Name;
             PublishingEvent(_logger, eventType, routingKey);
 
-            // Use MassTransit's publish with routing key via send endpoint
-            var sendEndpoint = await _bus.GetSendEndpoint(new Uri($"exchange:{_options.ExchangeName}/{routingKey}"))
+            var exchangeName = Uri.EscapeDataString(_options.ExchangeName);
+            var durable = _options.Durable.ToString().ToLowerInvariant();
+            var sendEndpoint = await _bus.GetSendEndpoint(new Uri($"exchange:{exchangeName}?type=topic&durable={durable}"))
                 .ConfigureAwait(false);
 
             await sendEndpoint.Send(@event, context =>
             {
+                context.SetRoutingKey(routingKey);
+                context.MessageId = GetMessageId(@event);
                 context.CorrelationId = GetCorrelationId(@event);
                 context.Headers.Set("EventType", typeof(TEvent).Name);
                 context.Headers.Set("Timestamp", DateTimeOffset.UtcNow);
@@ -117,5 +120,15 @@ public sealed partial class RabbitMqMessagePublisher : IMessagePublisher
         }
 
         return null;
+    }
+
+    private static Guid? GetMessageId(object @event)
+    {
+        if (@event is IDomainEvent domainEvent)
+        {
+            return domainEvent.EventId;
+        }
+
+        return @event.GetType().GetProperty("MessageId")?.GetValue(@event) is Guid messageId ? messageId : null;
     }
 }

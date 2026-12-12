@@ -18,11 +18,11 @@ public sealed class LoggingBehavior<TRequest, TResponse> : IPipelineBehavior<TRe
 {
     private readonly ILogger<LoggingBehavior<TRequest, TResponse>> _logger;
 
-    private static readonly Action<ILogger, string, object?, Exception?> LogHandling =
-        LoggerMessage.Define<string, object?>(
+    private static readonly Action<ILogger, string, Exception?> LogHandling =
+        LoggerMessage.Define<string>(
             LogLevel.Information,
             new EventId(1, "HandlingRequest"),
-            "Handling {RequestName} {@Request}");
+            "Handling {RequestName}");
 
     private static readonly Action<ILogger, string, long, Exception?> LogHandledSuccess =
         LoggerMessage.Define<string, long>(
@@ -30,11 +30,11 @@ public sealed class LoggingBehavior<TRequest, TResponse> : IPipelineBehavior<TRe
             new EventId(2, "HandledRequestSuccess"),
             "Handled {RequestName} in {ElapsedMs}ms");
 
-    private static readonly Action<ILogger, string, long, string?, Exception?> LogHandledFailure =
-        LoggerMessage.Define<string, long, string?>(
+    private static readonly Action<ILogger, string, long, Exception?> LogHandledFailure =
+        LoggerMessage.Define<string, long>(
             LogLevel.Warning,
             new EventId(3, "HandledRequestFailure"),
-            "Handled {RequestName} in {ElapsedMs}ms - Failed: {Error}");
+            "Handled {RequestName} in {ElapsedMs}ms - Failed");
 
     private static readonly Action<ILogger, string, long, Exception?> LogHandledError =
         LoggerMessage.Define<string, long>(
@@ -61,37 +61,15 @@ public sealed class LoggingBehavior<TRequest, TResponse> : IPipelineBehavior<TRe
         var requestName = typeof(TRequest).Name;
         var stopwatch = Stopwatch.StartNew();
 
-        LogHandling(_logger, requestName, request, null);
+        // Commands can contain credentials and profile data. Log operation metadata only.
+        LogHandling(_logger, requestName, null);
 
         try
         {
             var response = await next().ConfigureAwait(false);
             stopwatch.Stop();
 
-            var isSuccess = true;
-            string? errorMessage = null;
-
-            if (response is Result result)
-            {
-                isSuccess = result.IsSuccess;
-                if (!isSuccess)
-                {
-                    errorMessage = string.Join(", ", result.Errors.Select(e => e.Message));
-                }
-            }
-            else if (typeof(TResponse).IsGenericType && typeof(TResponse).GetGenericTypeDefinition() == typeof(Result<>))
-            {
-                var isFailedProperty = typeof(TResponse).GetProperty("IsFailed");
-                if (isFailedProperty is not null)
-                {
-                    isSuccess = !(bool)isFailedProperty.GetValue(response)!;
-                    if (!isSuccess)
-                    {
-                        var errorsProperty = typeof(TResponse).GetProperty("Errors");
-                        errorMessage = string.Join(", ", ((System.Collections.IEnumerable?)errorsProperty?.GetValue(response))?.Cast<FluentResults.Error>().Select(e => e.Message) ?? []);
-                    }
-                }
-            }
+            var isSuccess = response is not IResultBase result || result.IsSuccess;
 
             if (isSuccess)
             {
@@ -99,15 +77,15 @@ public sealed class LoggingBehavior<TRequest, TResponse> : IPipelineBehavior<TRe
             }
             else
             {
-                LogHandledFailure(_logger, requestName, stopwatch.ElapsedMilliseconds, errorMessage, null);
+                LogHandledFailure(_logger, requestName, stopwatch.ElapsedMilliseconds, null);
             }
 
             return response;
         }
-        catch (Exception ex)
+        catch (Exception)
         {
             stopwatch.Stop();
-            LogHandledError(_logger, requestName, stopwatch.ElapsedMilliseconds, ex);
+            LogHandledError(_logger, requestName, stopwatch.ElapsedMilliseconds, null);
             throw;
         }
     }

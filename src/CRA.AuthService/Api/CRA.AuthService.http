@@ -1,0 +1,52 @@
+@baseUrl = https://localhost:7001
+@accessToken = REPLACE_WITH_ACCESS_TOKEN
+@refreshToken = REPLACE_WITH_REFRESH_TOKEN
+
+### Send an OTP (requires configured sms.ir credentials; this sends a real SMS)
+POST {{baseUrl}}/api/auth/otp/send
+Content-Type: application/json
+
+{
+  "phoneNumber": "+989121234567"
+}
+
+### Verify an OTP once
+POST {{baseUrl}}/api/auth/otp/verify
+Content-Type: application/json
+
+{
+  "phoneNumber": "+989121234567",
+  "code": "REPLACE"
+}
+
+### Rotate a refresh credential; no access token required
+POST {{baseUrl}}/api/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "{{refreshToken}}"
+}
+
+### Get the authenticated profile
+GET {{baseUrl}}/api/auth/profile
+Authorization: Bearer {{accessToken}}
+
+### Replace the authenticated profile
+PUT {{baseUrl}}/api/auth/profile
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "fullName": "کاربر نمونه",
+  "avatarUrl": null,
+  "locale": "fa",
+  "theme": "dark"
+}
+
+### Invalid credentials return a generic problem response
+POST {{baseUrl}}/api/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "invalid"
+}

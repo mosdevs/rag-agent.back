@@ -38,17 +38,17 @@ public static class TracingConfiguration
                 }))
             .AddAspNetCoreInstrumentation(options =>
             {
-                options.RecordException = true;
+                options.RecordException = false;
                 options.Filter = context => !IsHealthCheckPath(context.Request.Path);
             })
             .AddHttpClientInstrumentation(options =>
             {
-                options.RecordException = true;
+                options.RecordException = false;
             })
             .AddEntityFrameworkCoreInstrumentation(options =>
             {
-                options.SetDbStatementForText = true;
-                options.SetDbStatementForStoredProcedure = true;
+                options.SetDbStatementForText = false;
+                options.SetDbStatementForStoredProcedure = false;
             })
             .AddMassTransitInstrumentation()
             .AddSource(ActivitySource.Name)
