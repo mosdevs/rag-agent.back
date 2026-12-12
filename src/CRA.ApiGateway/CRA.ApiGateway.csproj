@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <PackageId>CRA.ApiGateway</PackageId>
+    <Version>1.0.0</Version>
+    <Authors>CRA Team</Authors>
+    <Description>API Gateway for CRA RAG Chatbot</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CRA.Shared.Kernel\CRA.Shared.Kernel.csproj" />
+    <ProjectReference Include="..\CRA.Shared.Messaging\CRA.Shared.Messaging.csproj" />
+    <ProjectReference Include="..\CRA.Shared.Observability\CRA.Shared.Observability.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Yarp.ReverseProxy" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Swashbuckle.AspNetCore" />
+    <PackageReference Include="Aspire.StackExchange.Redis" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <PackageId>CRA.FileService.Infrastructure</PackageId>
+    <Version>1.0.0</Version>
+    <Authors>CRA Team</Authors>
+    <Description>File Service Infrastructure Layer</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Application\CRA.FileService.Application.csproj" />
+    <ProjectReference Include="..\Domain\CRA.FileService.Domain.csproj" />
+    <ProjectReference Include="..\..\CRA.Shared.Kernel\CRA.Shared.Kernel.csproj" />
+    <ProjectReference Include="..\..\CRA.Shared.Messaging\CRA.Shared.Messaging.csproj" />
+    <ProjectReference Include="..\..\CRA.Shared.Observability\CRA.Shared.Observability.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="MongoDB.Driver" />
+    <PackageReference Include="MongoDB.Driver.GridFS" />
+    <PackageReference Include="PdfPig" />
+    <PackageReference Include="DocumentFormat.OpenXml" />
+    <PackageReference Include="ClamAV.Net" />
+    <PackageReference Include="MassTransit.RabbitMQ" />
+  </ItemGroup>
+
+</Project>

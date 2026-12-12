@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <PackageId>CRA.ChatService.Api</PackageId>
+    <Version>1.0.0</Version>
+    <Authors>CRA Team</Authors>
+    <Description>Chat Service API Layer</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Application\CRA.ChatService.Application.csproj" />
+    <ProjectReference Include="..\Infrastructure\CRA.ChatService.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\CRA.Shared.Kernel\CRA.Shared.Kernel.csproj" />
+    <ProjectReference Include="..\..\CRA.Shared.Messaging\CRA.Shared.Messaging.csproj" />
+    <ProjectReference Include="..\..\CRA.Shared.Observability\CRA.Shared.Observability.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Swashbuckle.AspNetCore" />
+    <PackageReference Include="Aspire.StackExchange.Redis" />
+    <PackageReference Include="Aspire.Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="Aspire.MongoDB.Driver" />
+  </ItemGroup>
+
+</Project>

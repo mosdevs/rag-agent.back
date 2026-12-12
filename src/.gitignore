@@ -1,0 +1,73 @@
+# Build outputs
+bin/
+obj/
+out/
+
+# IDE and editor files
+.vs/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# NuGet
+packages/
+*.nupkg
+*.snupkg
+
+# Test results
+TestResults/
+*.trx
+*.coverage
+coverage/
+
+# User-specific files
+*.user
+*.userosscache
+*.sln.docstates
+
+# Build logs
+*.log
+*.binlog
+
+# Docker
+docker-compose.override.yml
+.docker/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Database
+*.db
+*.sqlite
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# Rider
+.idea/
+
+# VS Code
+.vscode/
+*.code-workspace
+
+# Global.json (if exists, keep it)
+# global.json
+
+# BenchmarkDotNet artifacts
+BenchmarkDotNet.Artifacts/
+
+# Code coverage
+*.cobertura.xml
+*.opencover.xml
+
+# Publish outputs
+publish/

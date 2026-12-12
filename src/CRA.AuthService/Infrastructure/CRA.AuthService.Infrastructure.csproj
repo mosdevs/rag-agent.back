@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <PackageId>CRA.AuthService.Infrastructure</PackageId>
+    <Version>1.0.0</Version>
+    <Authors>CRA Team</Authors>
+    <Description>Auth Service Infrastructure Layer</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Application\CRA.AuthService.Application.csproj" />
+    <ProjectReference Include="..\Domain\CRA.AuthService.Domain.csproj" />
+    <ProjectReference Include="..\..\CRA.Shared.Kernel\CRA.Shared.Kernel.csproj" />
+    <ProjectReference Include="..\..\CRA.Shared.Messaging\CRA.Shared.Messaging.csproj" />
+    <ProjectReference Include="..\..\CRA.Shared.Observability\CRA.Shared.Observability.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="System.IdentityModel.Tokens.Jwt" />
+    <PackageReference Include="Microsoft.Extensions.Options" />
+    <PackageReference Include="Microsoft.Extensions.Http" />
+  </ItemGroup>
+
+</Project>
