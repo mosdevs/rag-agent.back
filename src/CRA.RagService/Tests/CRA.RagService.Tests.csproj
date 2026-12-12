@@ -13,6 +13,7 @@
     <ProjectReference Include="..\Application\CRA.RagService.Application.csproj" />
     <ProjectReference Include="..\Domain\CRA.RagService.Domain.csproj" />
     <ProjectReference Include="..\Infrastructure\CRA.RagService.Infrastructure.csproj" />
+    <ProjectReference Include="..\Tools\DatasetPreparation\CRA.RagService.DatasetPreparation.csproj" />
   </ItemGroup>
 
   <ItemGroup>

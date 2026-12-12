@@ -71,3 +71,7 @@ BenchmarkDotNet.Artifacts/
 
 # Publish outputs
 publish/
+
+# Local CRA corpus exports and preparation artifacts (contain original text)
+/datasets/
+/CRA.RagService/Tools/DatasetPreparation/artifacts/

@@ -4,6 +4,8 @@ Retrieval and generation belong to the separate `/home/mos/Desktop/rag/` reposit
 
 The Python repository currently provides a CLI/library, not HTTP endpoints. The contracts below describe what its eventual API must implement. This backend change neither edits that repository nor establishes live end-to-end operation. Do not enable File HTTP delivery until the external service supports durable ingestion, deletion and private attachment isolation.
 
+Phase 6 adds an [offline CRA dataset preparation tool](Tools/DatasetPreparation/README.md) under this boundary. It produces validated, unchunked documents and resumable batch manifests for a future Python adapter. The real CRA export, corpus access approval, external import and retrieval evaluation remain pending; preparation does not make documents indexed or searchable.
+
 ## Answer streaming
 
 Set `Chat__Rag__BaseUrl` to the external API's origin, for example `https://rag.internal.example/`. HTTPS is required except loopback HTTP for local tests. Embedded credentials, paths, queries and fragments are rejected. Chat disables redirects and forwards the validated caller's access JWT:

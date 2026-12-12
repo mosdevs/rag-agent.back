@@ -325,19 +325,37 @@ Implementation notes (2026-12-12):
 
 ---
 
-## Phase 6: CRA Dataset Ingestion (Parallel/After Core)
+## Phase 6: CRA Dataset Preparation and External Import
 
-### 6.1 Dataset Preparation
-- [ ] Obtain CRA dataset (format: JSON/CSV/Parquet)
-- [ ] Create ingestion script/project
-- [ ] Map dataset fields to `DocumentChunk` (SourceType: `cra_dataset`)
-- [ ] Implement batch ingestion with progress tracking
-- [ ] Run bulk load (monitor pgvector HNSW index build)
-- [ ] Verify search quality on dataset
+[ADR 0006](adr/0006-cra-dataset-preparation.md) reconciles this phase with the accepted external Python RAG boundary. Backend preparation preserves original documents and provenance; chunking, embeddings, both retrieval stores and generation remain Python responsibilities. The former .NET `DocumentChunk`/pgvector HNSW checklist is superseded for this boundary.
 
-### 6.2 Incremental Ingestion (Future)
-- [ ] Design change detection mechanism
-- [ ] Implement incremental update pipeline
+### 6.1 Backend dataset preparation
+- [x] Inspect the backend and `/home/mos/Desktop/rag/` for a CRA dataset and existing ingestion entry points; found no CRA JSON/JSONL/CSV/Parquet export or built Python indexes
+- [x] Add an offline .NET 10 preparation tool under `CRA.RagService/Tools/DatasetPreparation` without changing the service layers or Python repository
+- [x] Read bounded strict UTF-8 JSON/JSONL/CSV with explicit case-sensitive source-field mappings; preserve original Persian text and provenance
+- [x] Emit canonical unchunked schema-v1 documents with `sourceType: cra_dataset`, stable dataset/source identity, revision, content SHA256, title/URL and explicit corpus-policy reference
+- [x] Produce deterministic bounded JSONL batches, per-batch/input hashes, manifest status and preparation progress; verify checkpoints on explicit resume
+- [x] Document mapping to Python `Document.id_`/text/metadata and propagation through shared hierarchy/graph provenance; keep corpus scope distinct from private File uploads
+- [x] Add focused synthetic-fixture tests, CLI/runbook examples and final build/format checks
+
+### 6.2 Incremental ingestion design (execution remains future work)
+- [x] Define stable-ID comparison using content and provenance/policy hashes, generation-safe upserts/tombstones and publication only after both stores are ready
+- [x] Require explicit authoritative snapshot/deletion semantics; missing records in a partial export do not authorize deletion
+- [ ] Implement and validate external incremental ingestion, durable checkpoints, reconciliation and revision publication
+
+### 6.3 Real corpus and external acceptance gates
+- [ ] Obtain an approved real CRA export and record its provenance, redistribution rights, audience and accepted field mapping
+- [ ] If the source is Parquet, perform a separately reviewed conversion and retain the original export hash/conversion recipe; the backend tool supports JSON/JSONL/CSV only
+- [ ] Approve/enforce the `cra_corpus` access policy in external retrieval before ranking, graph traversal, parent merging, caching and citations; a preparation scope reference does not grant access
+- [ ] Implement the external adapter/import contract and run a real controlled bulk load with shared-hierarchy and both-store indexing progress
+- [ ] Verify representative Persian search relevance, source citations, insufficient-evidence behavior and corpus/private-upload isolation on the real dataset
+
+Implementation notes (2026-12-12):
+- The existing `CRA.RagService` API and service layers remain scaffolding; only an offline preparation utility is added. No database, schema, package, model/provider or Python-repository change is introduced. See [ADR 0006](adr/0006-cra-dataset-preparation.md) and the [preparation runbook](../src/CRA.RagService/Tools/DatasetPreparation/README.md).
+- Source discovery found only four arXiv demonstration PDFs in the Python repository and `storage/.gitkeep`; these are not a CRA corpus. Real export acquisition, approved mapping/access policy and external import/search acceptance remain pending.
+- `preparing`/`prepared` and progress counts describe local preparation. Resume verifies identical input/settings and committed hashes, then replays the same canonical batches; it does not submit data or establish indexed/searchable state. Generated artifacts contain original text and must remain protected and outside Git.
+- Final verification: Solution restore/build passed with zero warnings/errors; solution formatting verification and git diff --check passed. Solution tests passed 474 cases with zero failed/skipped; all TRX counters and individual results were parsed. Dataset preparation and CLI behavior use synthetic fixtures; existing service suites use disposable local PostgreSQL 18.7 and MongoDB 7.0.50 replica-set databases. Python code and real model/indexing operations were not exercised. Existing SDK/package versions were preserved.
+- No actual corpus bulk load, model call, HNSW/index construction or search-quality evaluation was performed. Incremental execution remains future external work; only its change-detection/publication design is recorded.
 
 ---
 
@@ -421,7 +439,7 @@ Implementation notes (2026-12-12):
 | Chat authority, ordering and durable delivery | MongoDB source of truth, projection replay, stream races and tombstones | ☑ Resolved | [ADR 0002](adr/0002-chat-authority-and-delivery.md) |
 | File quarantine, authority and ingestion ownership | SQL metadata/work/outbox, immutable GridFS, tokenizer owner, deletion | ☑ Resolved | [ADR 0003](adr/0003-file-quarantine-and-ingestion.md) |
 | Gateway boundary, HTTP policies and local stack | Route exemptions, private operations, retry/trust/versioning and external RAG deployment | ☑ Backend resolved; live stack pending | [ADR 0005](adr/0005-gateway-and-local-integration.md) |
-| CRA dataset ingestion | One-time bulk vs incremental | ☐ Pending | |
+| CRA dataset ingestion | Offline preparation, corpus scope and external generation publication | ☑ Backend preparation/design resolved; real corpus/import pending | [ADR 0006](adr/0006-cra-dataset-preparation.md): initial reviewed bulk preparation; external incremental execution and corpus acceptance remain gated |
 | RAG service ownership | New .NET service vs existing external Python service | ☑ Resolved | [ADR 0004](adr/0004-external-python-rag-integration.md): existing Python owns RAG; backend-only HTTP/event integration |
 | Persian text normalization | Hazm, custom, none | ☐ Pending | |
 | Reranker model | BGE-Reranker-v2-M3, none | ☐ Pending | |
@@ -440,7 +458,7 @@ Phase 2: Chat Service              [x] [x] [x] [x] [x]  5/5
 Phase 3: File Service              [x] [x] [x] [x] [x]  5/5
 Phase 4: External RAG (backend)    [x] [x] [x] [x] [x]  5/5; external prerequisites pending
 Phase 5: API Gateway & Integration [x] [x] [x] [ ]      3/4; Compose assets complete, live stack/external acceptance pending
-Phase 6: CRA Dataset Ingestion     [ ] [ ]             0/2
+Phase 6: CRA Dataset Preparation   [x] [ ] [ ]         1/3; local preparation complete, incremental design recorded; real corpus/import/quality pending
 Phase 7: Testing & Observability   [ ] [ ] [ ] [ ] [ ]  0/5
 Phase 8: Deployment Preparation    [ ] [ ] [ ] [ ]      0/4
 ```
