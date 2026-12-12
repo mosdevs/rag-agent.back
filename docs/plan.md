@@ -125,49 +125,56 @@ Implementation notes (2026-12-12):
 ## Phase 2: Chat Service (Week 2)
 
 ### 2.1 Domain Layer
-- [ ] Create `Session` aggregate root: `Id`, `UserId`, `Title`, `MessageCount`, `LastMessageAt`, `CreatedAt`
-- [ ] Create `Message` entity: `Id`, `SessionId`, `Role`, `Content`, `TokenCount`, `MetadataJson`, `CreatedAt`
-- [ ] Define domain events: `SessionCreated`, `MessageSent`, `SessionDeleted`
-- [ ] Add business rules: session ownership, message ordering
+- [x] Create `Session` aggregate root: `Id`, `UserId`, `Title`, `MessageCount`, `LastMessageAt`, `CreatedAt`
+- [x] Create `Message` entity: `Id`, `SessionId`, `Role`, `Content`, `TokenCount`, `MetadataJson`, `CreatedAt`
+- [x] Define domain events: `SessionCreated`, `MessageSent`, `SessionDeleted`
+- [x] Add business rules: session ownership, message ordering
 
 ### 2.2 Application Layer
-- [ ] **Commands**: `CreateSessionCommand`, `SendMessageCommand`, `DeleteSessionCommand`, `RenameSessionCommand`, `SetTypingCommand`
-- [ ] **Queries**: `GetSessionsQuery`, `GetMessagesQuery`, `SearchMessagesQuery`
-- [ ] **Handlers**: Implement all command/query handlers
-- [ ] **SignalR Integration**: Define `IChatClient` interface, hub methods
-- [ ] **Interfaces**: `ISessionRepository`, `IMessageRepository`, `IChatHubContext`
+- [x] **Commands**: `CreateSessionCommand`, `SendMessageCommand`, `DeleteSessionCommand`, `RenameSessionCommand`, `SetTypingCommand`
+- [x] **Queries**: `GetSessionsQuery`, `GetMessagesQuery`, `SearchMessagesQuery`
+- [x] **Handlers**: Implement all command/query handlers
+- [x] **SignalR Integration**: Define `IChatClient` interface, hub methods
+- [x] **Interfaces**: `ISessionRepository`, `IMessageRepository`, `IChatHubContext`
 
 ### 2.3 Infrastructure Layer
-- [ ] **EF Core**: `ChatDbContext` for Session/Message projections (read models)
-- [ ] **Migrations**: Create projections tables
-- [ ] **MongoDB**: Configure `IMongoDatabase`, collections for `chat_sessions`, `chat_messages`
-- [ ] **MongoDB Repositories**: Direct write for messages, read for sessions
-- [ ] **SignalR Hub**: `ChatHub` with groups (`session-{id}`, `user-{id}`)
-  - [ ] `JoinSession`, `LeaveSession`
-  - [ ] `SendMessage` (triggers command)
-  - [ ] `SetTyping`
-- [ ] **SignalR Auth**: JWT validation from query string, map to `UserId` claim
-- [ ] **Event Handlers**: Subscribe to events to update PostgreSQL projections
-- [ ] **RAG Service Client**: HTTP client for calling RAG Service `/api/rag/ask`
+- [x] **EF Core**: `ChatDbContext` for Session/Message projections (read models)
+- [x] **Migrations**: Create projections tables
+- [x] **MongoDB**: Configure `IMongoDatabase`, collections for `chat_sessions`, `chat_messages`
+- [x] **MongoDB Repositories**: Authoritative transactional writes/reads for sessions and messages, durable outbox
+- [x] **SignalR Hub**: `ChatHub` with groups (`session-{id}`, `user-{id}`)
+  - [x] `JoinSession`, `LeaveSession`
+  - [x] `SendMessage` (triggers command)
+  - [x] `SetTyping`
+- [x] **SignalR Auth**: JWT validation from query string, map to `UserId` claim
+- [x] **Event Handlers**: Durable outbox and idempotent subscriber update PostgreSQL projections
+- [x] **RAG Service Client**: HTTP client for calling RAG Service `/api/rag/ask`
 
 ### 2.4 API Layer
-- [ ] Create `Program.cs` with all dependencies
-- [ ] **REST Controllers**:
-  - [ ] `POST /api/chat/sessions` - Create session
-  - [ ] `GET /api/chat/sessions` - List user sessions (with pagination)
-  - [ ] `GET /api/chat/sessions/{id}` - Get session details
-  - [ ] `PUT /api/chat/sessions/{id}` - Rename session
-  - [ ] `DELETE /api/chat/sessions/{id}` - Delete session
-  - [ ] `GET /api/chat/sessions/{id}/messages` - Get messages (pagination)
-  - [ ] `GET /api/chat/messages/search` - Search messages
-- [ ] **SignalR Endpoint**: `/hubs/chat`
-- [ ] Add Swagger documentation
+- [x] Create `Program.cs` with all dependencies
+- [x] **REST Controllers**:
+  - [x] `POST /api/chat/sessions` - Create session
+  - [x] `GET /api/chat/sessions` - List user sessions (with pagination)
+  - [x] `GET /api/chat/sessions/{id}` - Get session details
+  - [x] `PUT /api/chat/sessions/{id}` - Rename session
+  - [x] `DELETE /api/chat/sessions/{id}` - Delete session
+  - [x] `GET /api/chat/sessions/{id}/messages` - Get messages (pagination)
+  - [x] `GET /api/chat/messages/search` - Search messages
+- [x] **SignalR Endpoint**: `/hubs/chat`
+- [x] Add Swagger documentation
 
 ### 2.5 Chat Service Tests
-- [ ] Unit tests for domain and handlers
-- [ ] Integration tests for MongoDB operations
-- [ ] SignalR hub tests (functional)
-- [ ] End-to-end streaming test with mocked RAG service
+- [x] Unit tests for domain and handlers
+- [x] Integration tests for MongoDB operations
+- [x] SignalR hub tests (functional)
+- [x] End-to-end streaming test with mocked RAG service
+
+Implementation notes (2026-12-12):
+- Kept the existing `Api/Application/Domain/Infrastructure/Tests` structure. MongoDB is authoritative for sessions/history; PostgreSQL projections are rebuildable. [ADR 0002](adr/0002-chat-authority-and-delivery.md) resolves the conflicting EF-first example and records ordering, ownership, request deduplication, durable delivery and deletion semantics.
+- Added all planned REST endpoints, authorized SignalR groups/typing, validated JWT identity and exact credential forwarding, bounded RAG SSE parsing, cancellation/partial-failure handling, and operator projection rebuild. [Chat runbook](../src/CRA.ChatService/README.md) documents configuration, migration, examples, recovery and upstream contracts.
+- Final gates: solution build with 0 warnings/errors, solution formatting verification, 70 Chat tests with 0 failures/skips, real MongoDB replica-set/PostgreSQL operations, migration application and model parity. TRX results were parsed and accounted for all discovered cases. Native disposable MongoDB 7.0.50/PostgreSQL 18.7 replaced unavailable Docker for this run; reusable Testcontainers fixtures remain in the suite.
+- Live RabbitMQ delivery and a deployed RAG provider were not exercised; RAG streaming uses a controlled fake/HTTP contract tests until Phase 4. The inherited standalone Compose MongoDB example requires replica-set initialization for Chat. Deploy one Chat API instance until the planned SignalR backplane is configured. No retention duration or tenancy decision was introduced.
+- Existing pinned SDK/package versions were preserved. Dependency audit still reports the inherited SharpCompress advisory previously documented in Phase 1; a compatible MongoDB driver/dependency upgrade remains separate work.
 
 ---
 
@@ -414,6 +421,7 @@ Implementation notes (2026-12-12):
 | Decision | Options | Status | Resolution |
 |----------|---------|--------|------------|
 | Auth identity, credentials, and registration delivery | Phone hashing, distributed OTP, refresh rotation, event privacy | ☑ Resolved | [ADR 0001](adr/0001-auth-security-and-consistency.md): keyed phone lookup, PostgreSQL coordination, RS256, token families, transactional outbox |
+| Chat authority, ordering and durable delivery | MongoDB source of truth, projection replay, stream races and tombstones | ☑ Resolved | [ADR 0002](adr/0002-chat-authority-and-delivery.md) |
 | CRA dataset ingestion | One-time bulk vs incremental | ☐ Pending | |
 | Persian text normalization | Hazm, custom, none | ☐ Pending | |
 | Reranker model | BGE-Reranker-v2-M3, none | ☐ Pending | |
@@ -428,7 +436,7 @@ Implementation notes (2026-12-12):
 ```
 Phase 0: Repository Setup          [ ] [ ] [ ] [ ] [ ]  0/5
 Phase 1: Auth Service              [x] [x] [x] [x] [x]  5/5
-Phase 2: Chat Service              [ ] [ ] [ ] [ ] [ ]  0/5
+Phase 2: Chat Service              [x] [x] [x] [x] [x]  5/5
 Phase 3: File Service              [ ] [ ] [ ] [ ] [ ]  0/5
 Phase 4: RAG Service               [ ] [ ] [ ] [ ] [ ]  0/5
 Phase 5: API Gateway & Integration [ ] [ ] [ ] [ ] [ ]  0/5

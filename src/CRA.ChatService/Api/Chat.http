@@ -1,0 +1,41 @@
+@baseUrl = https://localhost:7202
+@accessToken = REPLACE_WITH_ACCESS_TOKEN
+@sessionId = REPLACE_WITH_SESSION_UUID
+
+### Create
+POST {{baseUrl}}/api/chat/sessions
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{"title":"پرسش‌های من"}
+
+### List
+GET {{baseUrl}}/api/chat/sessions?offset=0&limit=20
+Authorization: Bearer {{accessToken}}
+
+### Details
+GET {{baseUrl}}/api/chat/sessions/{{sessionId}}
+Authorization: Bearer {{accessToken}}
+
+### Rename
+PUT {{baseUrl}}/api/chat/sessions/{{sessionId}}
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{"title":"عنوان تازه"}
+
+### Message cursor
+GET {{baseUrl}}/api/chat/sessions/{{sessionId}}/messages?afterSequence=0&limit=50
+Authorization: Bearer {{accessToken}}
+
+### Literal search
+GET {{baseUrl}}/api/chat/messages/search?search=سلام&offset=0&limit=20
+Authorization: Bearer {{accessToken}}
+
+### Missing session
+GET {{baseUrl}}/api/chat/sessions/00000000-0000-0000-0000-000000000001
+Authorization: Bearer {{accessToken}}
+
+### Delete
+DELETE {{baseUrl}}/api/chat/sessions/{{sessionId}}
+Authorization: Bearer {{accessToken}}

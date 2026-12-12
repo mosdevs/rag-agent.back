@@ -1,0 +1,57 @@
+using CRA.ChatService.Application.Contracts;
+using CRA.ChatService.Domain.Entities;
+
+namespace CRA.ChatService.Application.Interfaces;
+
+public interface ISessionRepository
+{
+    Task CreateAsync(Session session, CancellationToken cancellationToken);
+    Task<Session?> FindOwnedAsync(Guid sessionId, Guid userId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<Session>> ListOwnedAsync(Guid userId, int offset, int limit, CancellationToken cancellationToken);
+    Task<bool> RenameOwnedAsync(Guid sessionId, Guid userId, string title, DateTimeOffset now, CancellationToken cancellationToken);
+    Task<bool> DeleteOwnedAsync(Guid sessionId, Guid userId, DateTimeOffset now, CancellationToken cancellationToken);
+    Task<bool> TryAcquireGenerationAsync(Guid sessionId, Guid userId, Guid generationId, DateTimeOffset now,
+        DateTimeOffset leaseUntil, CancellationToken cancellationToken);
+    Task ReleaseGenerationAsync(Guid sessionId, Guid userId, Guid generationId, string status, CancellationToken cancellationToken);
+}
+
+public sealed record MessageDraft(string Role, string Content, int TokenCount, string? MetadataJson);
+
+public interface IMessageRepository
+{
+    // The implementation atomically checks ownership, the active lease and deletion before allocating a sequence.
+    Task<Message?> AppendAsync(Guid sessionId, Guid userId, Guid generationId, MessageDraft message,
+        DateTimeOffset now, CancellationToken cancellationToken);
+    Task<IReadOnlyList<Message>> ListOwnedAsync(Guid sessionId, Guid userId, long afterSequence, int limit,
+        CancellationToken cancellationToken);
+    Task<IReadOnlyList<Message>> SearchOwnedAsync(Guid userId, string search, int offset, int limit,
+        CancellationToken cancellationToken);
+}
+
+public interface IChatClient
+{
+    Task ReceiveToken(string sessionId, string token);
+    Task ReceiveMessageComplete(string sessionId, MessageResponse message);
+    Task ReceiveError(string sessionId, string error);
+    Task TypingIndicator(string sessionId, string userId, bool isTyping);
+}
+
+public interface IChatHubContext
+{
+    Task TokenAsync(Guid sessionId, string token, CancellationToken cancellationToken);
+    Task CompleteAsync(Guid sessionId, MessageResponse message, CancellationToken cancellationToken);
+    Task ErrorAsync(Guid sessionId, string error, CancellationToken cancellationToken);
+    Task TypingAsync(Guid sessionId, Guid userId, bool isTyping, CancellationToken cancellationToken);
+}
+
+public sealed record RagRequest(Guid UserId, Guid SessionId, string Question, IReadOnlyList<Guid> AttachedFileIds);
+
+public interface IRagClient
+{
+    IAsyncEnumerable<string> StreamAsync(RagRequest request, CancellationToken cancellationToken);
+}
+
+public interface ICallerContext
+{
+    string? AccessToken { get; }
+}
