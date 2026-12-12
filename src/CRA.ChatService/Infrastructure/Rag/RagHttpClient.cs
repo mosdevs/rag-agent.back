@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using CRA.ChatService.Application.Interfaces;
+using CRA.ChatService.Domain.Entities;
 using CRA.Shared.Observability.Metrics;
 using CRA.Shared.Observability.Tracing;
 
@@ -54,7 +55,7 @@ public sealed class RagHttpClient(HttpClient http, ICallerContext caller) : IRag
                     if (payload == "[DONE]") { completed = true; yield break; }
                     var value = ReadToken(payload);
                     total += value.Length;
-                    if (total > 100_000) throw new InvalidDataException("RAG output exceeded its budget.");
+                    if (total > Message.MaxContentLength) throw new InvalidDataException("RAG output exceeded its budget.");
                     yield return value;
                 }
                 else if (line.StartsWith("data:", StringComparison.Ordinal))

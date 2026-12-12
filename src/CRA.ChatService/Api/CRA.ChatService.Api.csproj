@@ -28,4 +28,8 @@
     <PackageReference Include="Aspire.MongoDB.Driver" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Content Include="../../CRA.RagService/Bridge/rag_bridge.py" Link="RagBridge/rag_bridge.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

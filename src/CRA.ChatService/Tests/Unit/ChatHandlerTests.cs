@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using CRA.ChatService.Application.Commands;
 using CRA.ChatService.Application.Contracts;
 using CRA.ChatService.Application.Interfaces;
@@ -12,6 +13,7 @@ namespace CRA.ChatService.Tests.Unit;
 
 public sealed class ChatHandlerTests
 {
+    private static readonly JsonSerializerOptions StateJson = new(JsonSerializerDefaults.Web);
     private static readonly string[] SuccessfulRoles = ["user", "assistant"];
     private static readonly string[] SuccessfulNotifications = ["save:user", "complete:user", "token:", "token:پاسخ ", "token:فارسی", "save:assistant", "complete:assistant"];
     [Fact]
@@ -96,6 +98,117 @@ public sealed class ChatHandlerTests
         Assert.Empty(fixture.Written);
         Assert.Equal(0, fixture.Rag.Calls);
         Assert.Null(fixture.ReleasedStatus);
+    }
+
+    [Fact]
+    public async Task PythonCorpusRejectsPrivateAttachmentsBeforeSavingOrAcquiringGeneration()
+    {
+        var fixture = new Fixture();
+        fixture.Rag.SupportsAttachments = false;
+        var result = await fixture.Handler().Handle(fixture.Command(), CancellationToken.None).ConfigureAwait(true);
+        Assert.True(result.IsFailed);
+        Assert.Equal("BAD_REQUEST", Assert.Single(result.Errors).Metadata["ErrorCode"]);
+        Assert.Empty(fixture.Written);
+        Assert.Equal(0, fixture.Rag.Calls);
+        Assert.Null(fixture.ReleasedStatus);
+        fixture.Sessions.Verify(value => value.TryAcquireGenerationAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<Guid>(),
+            It.IsAny<DateTimeOffset>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task PythonQuestionLimitRejectsBeforeSaving()
+    {
+        var fixture = new Fixture();
+        fixture.Rag.MaxQuestionLength = 4000;
+        var result = await fixture.Handler().Handle(fixture.Command() with { Content = new string('x', 4001) }, CancellationToken.None).ConfigureAwait(true);
+        Assert.True(result.IsFailed);
+        Assert.Empty(fixture.Written);
+        Assert.Equal(0, fixture.Rag.Calls);
+    }
+
+    [Fact]
+    public async Task ConversationHistoryAndPendingClarificationAreReadFromOwnedMessagesAndSavedWithAssistant()
+    {
+        var fixture = new Fixture();
+        fixture.Rag.UsesConversationState = true;
+        var saved = new RagPending("پرسش اولیه", [], "کدام بخش؟");
+        fixture.AddPrevious("user", "پرسش اولیه");
+        fixture.AddPrevious("assistant", "کدام بخش؟", JsonSerializer.Serialize(new { ragPending = saved }, StateJson));
+        var next = new RagPending("پرسش اولیه", [new RagClarification("کدام بخش؟", "بخش اول")], "کدام سال؟");
+        fixture.Rag.CompletionPending = next;
+        fixture.Rag.Tokens = [next.ClarificationQuestion];
+        var result = await fixture.Handler().Handle(fixture.Command() with { Content = "بخش اول", AttachedFileIds = [] }, CancellationToken.None).ConfigureAwait(true);
+        Assert.True(result.IsSuccess);
+        var request = Assert.IsType<RagRequest>(fixture.Rag.Request);
+        Assert.Equal(saved.UserQuery, request.Pending?.UserQuery);
+        Assert.Equal(saved.ClarificationQuestion, request.Pending?.ClarificationQuestion);
+        Assert.Equal(new[] { new RagMessage("user", "پرسش اولیه"), new RagMessage("assistant", "کدام بخش؟") }, request.Messages);
+        using var metadata = JsonDocument.Parse(result.Value.MetadataJson!);
+        var persisted = metadata.RootElement.GetProperty("ragPending");
+        Assert.Equal(next.UserQuery, persisted.GetProperty("userQuery").GetString());
+        Assert.Equal(next.ClarificationQuestion, persisted.GetProperty("clarificationQuestion").GetString());
+        Assert.Equal("بخش اول", persisted.GetProperty("clarificationHistory")[0].GetProperty("answer").GetString());
+        fixture.Messages.Verify(value => value.ListOwnedAsync(fixture.Session.Id, fixture.Owner, 0, 20, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task LatestCompletedAssistantClearsEarlierClarificationWhileFailedUserTurnsDoNotReplaceIt()
+    {
+        var fixture = new Fixture();
+        fixture.Rag.UsesConversationState = true;
+        var pending = new RagPending("original", [], "clarify");
+        fixture.AddPrevious("assistant", "clarify", JsonSerializer.Serialize(new { ragPending = pending }, StateJson));
+        fixture.AddPrevious("user", "failed attempt");
+        await fixture.Handler().Handle(fixture.Command(), CancellationToken.None).ConfigureAwait(true);
+        Assert.NotNull(fixture.Rag.Request?.Pending);
+        fixture.AddPrevious("assistant", "complete", "{\"ragPending\":null}");
+        var result = await fixture.Handler().Handle(fixture.Command(), CancellationToken.None).ConfigureAwait(true);
+        Assert.True(result.IsSuccess);
+        Assert.Null(fixture.Rag.Request?.Pending);
+        using var metadata = JsonDocument.Parse(result.Value.MetadataJson!);
+        Assert.Equal(JsonValueKind.Null, metadata.RootElement.GetProperty("ragPending").ValueKind);
+    }
+
+    [Fact]
+    public async Task HistoryWindowRetainsNewestMessagesWithinTheTotalContentBudget()
+    {
+        var fixture = new Fixture();
+        fixture.Rag.UsesConversationState = true;
+        for (var index = 0; index < 24; index++) fixture.AddPrevious(index % 2 == 0 ? "user" : "assistant", new string((char)('a' + index), 2000));
+        var result = await fixture.Handler().Handle(fixture.Command(), CancellationToken.None).ConfigureAwait(true);
+        Assert.True(result.IsSuccess);
+        var request = Assert.IsType<RagRequest>(fixture.Rag.Request);
+        Assert.Equal(16, request.Messages.Count);
+        Assert.Equal(new string('i', 2000), request.Messages[0].Content);
+        Assert.Equal(new string('x', 2000), request.Messages[^1].Content);
+        fixture.Messages.Verify(value => value.ListOwnedAsync(fixture.Session.Id, fixture.Owner, 4, 20, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task UncommittedClarificationStateIsNotSavedAfterStreamFailure()
+    {
+        var fixture = new Fixture();
+        fixture.Rag.UsesConversationState = true;
+        fixture.Rag.CompletionPending = new RagPending("question", [], "clarify");
+        fixture.Rag.Failure = new IOException("broken process");
+        Assert.True((await fixture.Handler().Handle(fixture.Command(), CancellationToken.None).ConfigureAwait(true)).IsFailed);
+        Assert.Equal("user", Assert.Single(fixture.Written).Role);
+    }
+
+    [Fact]
+    public async Task PendingClarificationSurvivesMoreFailedUserTurnsThanTheHistoryWindow()
+    {
+        var fixture = new Fixture();
+        fixture.Rag.UsesConversationState = true;
+        var pending = new RagPending("original", [], "clarify");
+        fixture.AddPrevious("assistant", "clarify", JsonSerializer.Serialize(new { ragPending = pending }, StateJson));
+        for (var index = 0; index < 24; index++) fixture.AddPrevious("user", "failed");
+        var result = await fixture.Handler().Handle(fixture.Command(), CancellationToken.None).ConfigureAwait(true);
+        Assert.True(result.IsSuccess);
+        Assert.Equal(pending.UserQuery, fixture.Rag.Request?.Pending?.UserQuery);
+        Assert.Equal(20, fixture.Rag.Request?.Messages.Count);
+        Assert.All(fixture.Rag.Request!.Messages, message => Assert.Equal("user", message.Role));
+        fixture.Messages.Verify(value => value.FindLastAssistantOwnedAsync(fixture.Session.Id, fixture.Owner, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -234,6 +347,7 @@ public sealed class ChatHandlerTests
         public Mock<IChatHubContext> Hub { get; } = new(MockBehavior.Strict);
         public StubRag Rag { get; } = new();
         public List<Message> Written { get; } = [];
+        public List<Message> Previous { get; } = [];
         public List<string> Notifications { get; } = [];
         public bool Acquire { get; init; } = true;
         public bool RejectAssistant { get; init; }
@@ -244,6 +358,10 @@ public sealed class ChatHandlerTests
         {
             Session = CRA.ChatService.Domain.Entities.Session.Create(Guid.NewGuid(), Owner, "Private", DateTimeOffset.UtcNow);
             Sessions.Setup(value => value.FindOwnedAsync(Session.Id, Owner, It.IsAny<CancellationToken>())).ReturnsAsync(Session);
+            Messages.Setup(value => value.ListOwnedAsync(Session.Id, Owner, It.IsAny<long>(), 20, It.IsAny<CancellationToken>()))
+                .ReturnsAsync((Guid _, Guid _, long after, int limit, CancellationToken _) => Previous.Where(message => message.Sequence > after).Take(limit).ToArray());
+            Messages.Setup(value => value.FindLastAssistantOwnedAsync(Session.Id, Owner, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => Previous.LastOrDefault(message => message.Role == "assistant"));
             Sessions.Setup(value => value.TryAcquireGenerationAsync(Session.Id, Owner, It.IsAny<Guid>(), It.IsAny<DateTimeOffset>(),
                 It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>())).ReturnsAsync(() => Acquire);
             Sessions.Setup(value => value.ReleaseGenerationAsync(Session.Id, Owner, It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -273,6 +391,12 @@ public sealed class ChatHandlerTests
         }
 
         public SendMessageCommand Command() => new(Owner, Session.Id, "پرسش", [Guid.NewGuid()], Guid.NewGuid());
+        public void AddPrevious(string role, string content, string? metadata = null)
+        {
+            var message = Message.Create(Guid.NewGuid(), Session.Id, Owner, role, content, Previous.Count + 1, 0, metadata, DateTimeOffset.UtcNow);
+            Session.RecordMessage(Owner, message);
+            Previous.Add(message);
+        }
         public SendMessageCommandHandler Handler(TimeProvider? clock = null) => new(Sessions.Object, Messages.Object, Rag, Hub.Object, clock ?? TimeProvider.System,
             NullLogger<SendMessageCommandHandler>.Instance);
     }
@@ -302,6 +426,10 @@ public sealed class ChatHandlerTests
 
     private sealed class StubRag : IRagClient
     {
+        public bool SupportsAttachments { get; set; } = true;
+        public bool UsesConversationState { get; set; }
+        public int MaxQuestionLength { get; set; } = Message.MaxContentLength;
+        public RagPending? CompletionPending { get; set; }
         public string[] Tokens { get; set; } = ["response"];
         public Exception? Failure { get; set; }
         public Action? AfterToken { get; set; }

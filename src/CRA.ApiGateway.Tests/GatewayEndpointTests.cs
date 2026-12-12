@@ -37,7 +37,6 @@ public sealed class GatewayEndpointTests(GatewayFixture fixture)
     [InlineData("/api/chat/sessions", "chat")]
     [InlineData("/api/files", "files")]
     [InlineData("/api/files/123/download", "files")]
-    [InlineData("/api/rag/ask", "rag")]
     [InlineData("/hubs/chat/negotiate", "chat")]
     [InlineData("/hubs/chat", "chat")]
     [InlineData("/hubs/chat/transport-subpath", "chat")]
@@ -83,6 +82,7 @@ public sealed class GatewayEndpointTests(GatewayFixture fixture)
     [InlineData("/api/files/internal/11111111-1111-1111-1111-111111111111/extracted")]
     [InlineData("/api/files/internal/11111111-1111-1111-1111-111111111111/ingested")]
     [InlineData("/api/rag/ingest")]
+    [InlineData("/api/rag/ask")]
     [InlineData("/api/rag/reindex")]
     [InlineData("/api/rag/search")]
     [InlineData("/internal/status")]
@@ -224,7 +224,7 @@ public sealed class GatewayEndpointTests(GatewayFixture fixture)
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var id = Guid.NewGuid().ToString("N");
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
-        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/rag/ask?stream=" + id);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/chat/stream?stream=" + id);
         using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation.Token)
             .ConfigureAwait(true);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);

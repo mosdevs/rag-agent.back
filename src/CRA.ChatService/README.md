@@ -48,11 +48,17 @@ WebSockets and SSE accept `access_token` only on the exact `/hubs/chat` transpor
 
 One generation per user and per session can run at once across replicas. Generation is bounded to two minutes with a three-minute crash-recovery lease. User content stays committed on upstream failure; partial assistant output is transient and never saved. A failed/cancelled turn requires a new request ID. If a process dies, wait for the lease to expire before another turn. Messages must not contain NUL because PostgreSQL projections cannot represent it. Token counts stay zero until RAG supplies authoritative tokenizer usage; zero means unavailable, not an estimated count.
 
-## RAG HTTP contract
+## Current Python RAG integration
+
+Chat:Rag:Mode defaults to Python, using the [backend bridge](../CRA.RagService/Bridge/README.md) against the unchanged graph and existing shared corpus. Configure absolute Chat__Rag__Python__PythonExecutable and Chat__Rag__Python__RagRoot; the bridge script is included in the Chat build/publish output. Questions are bounded to 4,000 UTF-16 units, answers to 32,000, and private attachments are rejected before persistence. Chat supplies bounded owned history and saves pending clarification in committed assistant metadata for restart/reconnect continuation. Readiness checks runtime/index prerequisites as well as Chat stores.
+
+## Optional RAG HTTP contract
+
+This retained transport requires Chat__Rag__Mode=Http and an independently implemented HTTP provider. It is not a requirement of the frozen Python project. Both transports accept at most 32,000 UTF-16 units per answer.
 
 Chat forwards the validated caller bearer token to `POST /api/rag/ask`, sending `{ question, sessionId, attachedFileIds }`. RAG must independently validate that JWT and authorize all attachment IDs. There is no caller-controlled body `userId`. Redirects are disabled to prevent credential forwarding to another destination.
 
-The response must be `text/event-stream` with frames `data: {"token":"..."}\n\n`, terminated by `data: [DONE]\n\n`. Frames/lines are bounded to 16 KiB, transport output to 100,000 characters, and committed message content to the domain limit. Malformed/error frames, truncation, timeout and cancellation fail the assistant turn. The RAG engine lives in the separate Python repository `/home/mos/Desktop/rag/`. Its current CLI must expose this HTTP contract before live integration can work. See the [external RAG integration runbook](../CRA.RagService/README.md) for configuration, clarification continuation and private attachment requirements. Backend tests use controlled external HTTP endpoints.
+The optional response must be `text/event-stream` with frames `data: {"token":"..."}\n\n`, terminated by `data: [DONE]\n\n`. Frames/lines are bounded to 16,384 UTF-16 units and total output to 32,000 units. Malformed/error frames, truncation, timeout and cancellation fail the assistant turn. Backend HTTP tests use controlled endpoints; the default Python transport consumes the graph library directly.
 
 ## Durable events, deletion and recovery
 

@@ -28,13 +28,28 @@ builder.Services.AddSignalR(options =>
     options.MaximumParallelInvocationsPerClient = 1;
 });
 builder.Services.AddScoped<IChatHubContext, SignalRChatHubContext>();
-builder.Services.AddOptions<RagClientOptions>().Bind(builder.Configuration.GetSection("Chat:Rag"))
-    .Validate(RagClientOptions.IsValid, "Chat:Rag:BaseUrl must be HTTPS (or loopback HTTP), with root path and no credentials.").ValidateOnStart();
-builder.Services.AddHttpClient<IRagClient, RagHttpClient>((services, client) =>
+var ragMode = builder.Configuration["Chat:Rag:Mode"] ?? "Python";
+if (ragMode == "Python")
 {
-    client.BaseAddress = new Uri(services.GetRequiredService<IOptions<RagClientOptions>>().Value.BaseUrl);
-    client.Timeout = TimeSpan.FromMinutes(2);
-}).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+    builder.Services.AddOptions<PythonRagOptions>().Bind(builder.Configuration.GetSection("Chat:Rag:Python"))
+        .Validate(PythonRagOptions.IsValid, "Configure absolute Python executable, RAG root and bridge paths.").ValidateOnStart();
+    builder.Services.AddSingleton<PythonRagProcessLimiter>();
+    builder.Services.AddScoped<PythonRagClient>();
+    builder.Services.AddScoped<IRagClient>(services => services.GetRequiredService<PythonRagClient>());
+    builder.Services.AddSingleton<PythonRagReadiness>();
+    builder.Services.AddHealthChecks().AddCheck<PythonRagReadiness>("python-rag", tags: ["ready"]);
+}
+else if (ragMode == "Http")
+{
+    builder.Services.AddOptions<RagClientOptions>().Bind(builder.Configuration.GetSection("Chat:Rag"))
+        .Validate(RagClientOptions.IsValid, "Chat:Rag:BaseUrl must be HTTPS (or loopback HTTP), with root path and no credentials.").ValidateOnStart();
+    builder.Services.AddHttpClient<IRagClient, RagHttpClient>((services, client) =>
+    {
+        client.BaseAddress = new Uri(services.GetRequiredService<IOptions<RagClientOptions>>().Value.BaseUrl);
+        client.Timeout = TimeSpan.FromMinutes(2);
+    }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+}
+else throw new InvalidOperationException("Chat:Rag:Mode must be Python or Http.");
 builder.Services.AddSharedApi();
 builder.Services.AddControllers().AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.Configure<ApiBehaviorOptions>(options => options.InvalidModelStateResponseFactory = context =>

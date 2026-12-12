@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using CRA.ChatService.Application.Interfaces;
+using CRA.ChatService.Infrastructure.Rag;
 using CRA.ChatService.Tests.Integration;
 using CRA.Shared.Kernel.Messaging;
 using Microsoft.AspNetCore.Hosting;
@@ -12,7 +13,7 @@ using Microsoft.Extensions.Hosting;
 
 namespace CRA.ChatService.Tests.Api;
 
-public sealed class ChatApiFactory(ChatFixture fixture) : WebApplicationFactory<Program>
+public sealed class ChatApiFactory(ChatFixture fixture, PythonRagOptions? python = null) : WebApplicationFactory<Program>
 {
     public ScriptedRagClient Rag { get; } = new();
 
@@ -32,6 +33,10 @@ public sealed class ChatApiFactory(ChatFixture fixture) : WebApplicationFactory<
             ["Chat:Jwt:Audience"] = ChatFixture.Audience,
             ["Chat:Jwt:KeyId"] = ChatFixture.KeyId,
             ["Chat:Jwt:PublicKeyPem"] = fixture.PublicKeyPem,
+            ["Chat:Rag:Mode"] = python is null ? "Http" : "Python",
+            ["Chat:Rag:Python:PythonExecutable"] = python?.PythonExecutable ?? "/usr/bin/python3",
+            ["Chat:Rag:Python:RagRoot"] = python?.RagRoot ?? "/home/mos/Desktop/rag",
+            ["Chat:Rag:Python:BridgePath"] = python?.BridgePath ?? Path.Combine(AppContext.BaseDirectory, "RagBridge", "rag_bridge.py"),
             ["Chat:Rag:BaseUrl"] = "https://rag.test.invalid",
             ["Logging:LogLevel:Default"] = "None"
         }));
@@ -41,8 +46,11 @@ public sealed class ChatApiFactory(ChatFixture fixture) : WebApplicationFactory<
             services.RemoveAll<IHostedService>();
             services.RemoveAll<IMessagePublisher>();
             services.AddSingleton<IMessagePublisher, NoopPublisher>();
-            services.RemoveAll<IRagClient>();
-            services.AddScoped<IRagClient>(provider => new CredentialCapturingRag(Rag, provider.GetRequiredService<ICallerContext>()));
+            if (python is null)
+            {
+                services.RemoveAll<IRagClient>();
+                services.AddScoped<IRagClient>(provider => new CredentialCapturingRag(Rag, provider.GetRequiredService<ICallerContext>()));
+            }
         });
     }
 

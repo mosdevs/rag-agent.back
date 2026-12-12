@@ -18,6 +18,19 @@ namespace CRA.ChatService.Tests.Contracts;
 public sealed class RagHttpClientTests
 {
     private static readonly string[] ExpectedTokens = ["سلام", " دنیا"];
+    [Theory]
+    [InlineData(32000, true)]
+    [InlineData(32001, false)]
+    public async Task Sse_answer_budget_matches_persistable_message_limit(int length, bool accepted)
+    {
+        var wire = string.Concat(Enumerable.Range(0, length / 4000 + 1).Select(index =>
+            "data: " + JsonSerializer.Serialize(new { token = new string('x', Math.Min(4000, length - Math.Min(length, index * 4000))) }) + "\n\n")) + "data: [DONE]\n\n";
+        using var handler = new ScriptedHandler((_, _) => Task.FromResult(Stream(wire)));
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("https://rag.test.invalid") };
+        var client = new RagHttpClient(http, new Caller("trusted-user-jwt"));
+        if (accepted) Assert.Equal(length, string.Concat(await CollectAsync(client, Request()).ConfigureAwait(true)).Length);
+        else await Assert.ThrowsAsync<InvalidDataException>(() => CollectAsync(client, Request())).ConfigureAwait(true);
+    }
     [Fact]
     public async Task Sse_stream_forwards_trusted_credential_and_attachment_scope_and_requires_completion()
     {

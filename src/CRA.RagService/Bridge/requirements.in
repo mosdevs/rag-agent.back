@@ -1,0 +1,10 @@
+langgraph
+langchain-core
+langchain-openai
+llama-index-core
+llama-index-embeddings-openai
+llama-index-llms-openai
+llama-index-readers-file
+nest-asyncio2
+pydantic
+python-dotenv

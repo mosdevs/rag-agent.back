@@ -40,7 +40,7 @@ builder.Services.AddReverseProxy()
         context.ProxyRequest.Headers.Remove("X-User-ID");
         return ValueTask.CompletedTask;
     }));
-builder.Services.AddHttpClient("gateway-health", client => client.Timeout = TimeSpan.FromSeconds(3))
+builder.Services.AddHttpClient("gateway-health", client => client.Timeout = TimeSpan.FromSeconds(20))
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
 builder.Services.AddHealthChecks().AddCheck<GatewayReadiness>("downstream-services", tags: ["ready"]);
 // Diagnostic URLs can contain SignalR credentials; application logs omit request URLs.

@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Encodings.Web;
 using CRA.ChatService.Application.Contracts;
 using CRA.ChatService.Application.Interfaces;
 using CRA.ChatService.Domain.Entities;
@@ -14,11 +15,20 @@ public sealed partial class SendMessageCommandHandler(ISessionRepository session
     IRagClient rag, IChatHubContext hub, TimeProvider timeProvider, ILogger<SendMessageCommandHandler> logger)
     : ICommandHandler<SendMessageCommand, MessageResponse>
 {
+    private static readonly JsonSerializerOptions StateJson = new(JsonSerializerDefaults.Web)
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
     public async Task<Result<MessageResponse>> Handle(SendMessageCommand request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (await sessions.FindOwnedAsync(request.SessionId, request.UserId, cancellationToken).ConfigureAwait(false) is null)
             return Result.Fail<MessageResponse>(Errors.NotFound("Session"));
+        if (!rag.SupportsAttachments && request.AttachedFileIds.Count > 0)
+            return Result.Fail<MessageResponse>(Errors.BadRequest("The configured RAG corpus does not support private attachments."));
+        if (request.Content.Length > rag.MaxQuestionLength)
+            return Result.Fail<MessageResponse>(Errors.BadRequest("The question exceeds the configured RAG input limit."));
         var now = timeProvider.GetUtcNow();
         if (!await sessions.TryAcquireGenerationAsync(request.SessionId, request.UserId, request.RequestId, now,
                 now.AddMinutes(3), cancellationToken).ConfigureAwait(false))
@@ -31,6 +41,28 @@ public sealed partial class SendMessageCommandHandler(ISessionRepository session
         var ct = linked.Token;
         try
         {
+            IReadOnlyList<RagMessage> history = [];
+            RagPending? pending = null;
+            if (rag.UsesConversationState)
+            {
+                var session = await sessions.FindOwnedAsync(request.SessionId, request.UserId, ct).ConfigureAwait(false);
+                if (session is null) return Result.Fail<MessageResponse>(Errors.NotFound("Session"));
+                var previous = await messages.ListOwnedAsync(request.SessionId, request.UserId,
+                    Math.Max(0, session.MessageCount - 20), 20, ct).ConfigureAwait(false);
+                var lastAssistant = await messages.FindLastAssistantOwnedAsync(request.SessionId, request.UserId, ct).ConfigureAwait(false);
+                pending = ReadPending(lastAssistant?.MetadataJson);
+                var selected = new List<RagMessage>();
+                var length = 0;
+                foreach (var message in previous.Reverse())
+                {
+                    if (message.Role is not ("user" or "assistant")) continue;
+                    if (message.Content.Length > Message.MaxContentLength - length) break;
+                    selected.Add(new RagMessage(message.Role, message.Content));
+                    length += message.Content.Length;
+                }
+                selected.Reverse();
+                history = selected;
+            }
             // Token counts remain zero when the upstream contract supplies no authoritative tokenizer usage.
             var metadata = JsonSerializer.Serialize(new { requestId = request.RequestId, attachedFileIds = request.AttachedFileIds });
             var user = await messages.AppendAsync(request.SessionId, request.UserId, request.RequestId,
@@ -40,7 +72,11 @@ public sealed partial class SendMessageCommandHandler(ISessionRepository session
             await hub.TokenAsync(request.SessionId, string.Empty, ct).ConfigureAwait(false);
 
             var content = new StringBuilder();
-            var ragRequest = new RagRequest(request.UserId, request.SessionId, request.Content, request.AttachedFileIds);
+            var ragRequest = new RagRequest(request.UserId, request.SessionId, request.Content, request.AttachedFileIds)
+            {
+                Messages = history,
+                Pending = pending
+            };
             await foreach (var token in rag.StreamAsync(ragRequest, ct).WithCancellation(ct).ConfigureAwait(false))
             {
                 ct.ThrowIfCancellationRequested();
@@ -52,8 +88,13 @@ public sealed partial class SendMessageCommandHandler(ISessionRepository session
             }
             ct.ThrowIfCancellationRequested();
             if (!Message.IsValidContent(content.ToString())) throw new InvalidDataException("The generated response is empty.");
+            var assistantMetadata = rag.UsesConversationState
+                ? JsonSerializer.Serialize(new { requestId = request.RequestId, attachedFileIds = request.AttachedFileIds, ragPending = rag.CompletionPending }, StateJson)
+                : metadata;
+            if (assistantMetadata.Length > Message.MaxMetadataLength)
+                throw new InvalidDataException("The generated conversation state exceeds its limit.");
             var assistant = await messages.AppendAsync(request.SessionId, request.UserId, request.RequestId,
-                new MessageDraft("assistant", content.ToString(), 0, metadata), timeProvider.GetUtcNow(), ct).ConfigureAwait(false);
+                new MessageDraft("assistant", content.ToString(), 0, assistantMetadata), timeProvider.GetUtcNow(), ct).ConfigureAwait(false);
             if (assistant is null) return Result.Fail<MessageResponse>(Errors.NotFound("Session"));
             var response = MessageResponse.FromMessage(assistant);
             committedAssistant = response;
@@ -106,6 +147,21 @@ public sealed partial class SendMessageCommandHandler(ISessionRepository session
                     LogCleanupFailure(logger, failureType);
                 }
             }
+        }
+    }
+
+    private static RagPending? ReadPending(string? metadata)
+    {
+        if (metadata is null) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(metadata, new JsonDocumentOptions { MaxDepth = 16 });
+            return document.RootElement.TryGetProperty("ragPending", out var pending) && pending.ValueKind != JsonValueKind.Null
+                ? pending.Deserialize<RagPending>(StateJson) : null;
+        }
+        catch (JsonException)
+        {
+            throw new InvalidDataException("The saved RAG conversation state is invalid.");
         }
     }
 

@@ -24,6 +24,7 @@ public interface IMessageRepository
         DateTimeOffset now, CancellationToken cancellationToken);
     Task<IReadOnlyList<Message>> ListOwnedAsync(Guid sessionId, Guid userId, long afterSequence, int limit,
         CancellationToken cancellationToken);
+    Task<Message?> FindLastAssistantOwnedAsync(Guid sessionId, Guid userId, CancellationToken cancellationToken);
     Task<IReadOnlyList<Message>> SearchOwnedAsync(Guid userId, string search, int offset, int limit,
         CancellationToken cancellationToken);
 }
@@ -44,10 +45,22 @@ public interface IChatHubContext
     Task TypingAsync(Guid sessionId, Guid userId, bool isTyping, CancellationToken cancellationToken);
 }
 
-public sealed record RagRequest(Guid UserId, Guid SessionId, string Question, IReadOnlyList<Guid> AttachedFileIds);
+public sealed record RagMessage(string Role, string Content);
+public sealed record RagClarification(string Question, string Answer);
+public sealed record RagPending(string UserQuery, IReadOnlyList<RagClarification> ClarificationHistory, string ClarificationQuestion);
+
+public sealed record RagRequest(Guid UserId, Guid SessionId, string Question, IReadOnlyList<Guid> AttachedFileIds)
+{
+    public IReadOnlyList<RagMessage> Messages { get; init; } = [];
+    public RagPending? Pending { get; init; }
+}
 
 public interface IRagClient
 {
+    bool SupportsAttachments => true;
+    bool UsesConversationState => false;
+    int MaxQuestionLength => Message.MaxContentLength;
+    RagPending? CompletionPending => null;
     IAsyncEnumerable<string> StreamAsync(RagRequest request, CancellationToken cancellationToken);
 }
 

@@ -101,7 +101,7 @@ spec:
             - name: Host
               value: localhost
           periodSeconds: 10
-          timeoutSeconds: 8
+          timeoutSeconds: 25
           failureThreshold: 3
         volumeMounts:
         - name: tmp
@@ -178,8 +178,22 @@ spec:
         env:
         - name: AllowedHosts
           value: localhost;chat-service
-        - name: Chat__Rag__BaseUrl
-          value: https://rag.example.invalid/
+        - name: Chat__Rag__Mode
+          value: Python
+        - name: Chat__Rag__Python__PythonExecutable
+          value: /opt/rag-runtime/bin/python
+        - name: Chat__Rag__Python__RagRoot
+          value: /opt/rag
+        - name: OPENAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: cra-rag-runtime
+              key: OPENAI_API_KEY
+        - name: OPENAI_API_BASE
+          valueFrom:
+            secretKeyRef:
+              name: cra-rag-runtime
+              key: OPENAI_API_BASE
         - name: Chat__AllowedOrigins__0
           value: https://app.example.invalid
         resources:
@@ -225,9 +239,15 @@ spec:
             - name: Host
               value: localhost
           periodSeconds: 10
-          timeoutSeconds: 8
+          timeoutSeconds: 25
           failureThreshold: 3
         volumeMounts:
+        - name: rag-project
+          mountPath: /opt/rag
+          readOnly: true
+        - name: rag-runtime
+          mountPath: /opt/rag-runtime
+          readOnly: true
         - name: tmp
           mountPath: /tmp
         - name: tls
@@ -237,6 +257,14 @@ spec:
           mountPath: /run/trust
           readOnly: true
       volumes:
+      - name: rag-project
+        persistentVolumeClaim:
+          claimName: cra-rag-project
+          readOnly: true
+      - name: rag-runtime
+        persistentVolumeClaim:
+          claimName: cra-rag-runtime
+          readOnly: true
       - name: tmp
         emptyDir:
           sizeLimit: 128Mi
@@ -354,7 +382,7 @@ spec:
             - name: Host
               value: localhost
           periodSeconds: 10
-          timeoutSeconds: 8
+          timeoutSeconds: 25
           failureThreshold: 3
         volumeMounts:
         - name: tmp
@@ -440,8 +468,6 @@ spec:
           value: https://chat-service:8443/
         - name: ReverseProxy__Clusters__files__Destinations__d1__Address
           value: https://file-service:8443/
-        - name: ReverseProxy__Clusters__rag__Destinations__d1__Address
-          value: https://rag.example.invalid/
         - name: Gateway__AllowedOrigins__0
           value: https://app.example.invalid
         resources:
@@ -487,7 +513,7 @@ spec:
             - name: Host
               value: localhost
           periodSeconds: 10
-          timeoutSeconds: 8
+          timeoutSeconds: 25
           failureThreshold: 3
         volumeMounts:
         - name: tmp

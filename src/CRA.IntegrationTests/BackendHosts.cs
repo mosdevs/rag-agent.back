@@ -93,9 +93,15 @@ internal sealed class BackendHosts : IAsyncDisposable
             ["Chat:Jwt:Audience"] = _fixture.Jwt.Audience,
             ["Chat:Jwt:KeyId"] = _fixture.Jwt.KeyId,
             ["Chat:Jwt:PublicKeyPem"] = _fixture.Jwt.PublicKeyPem,
+            ["Chat:Rag:Mode"] = "Http",
             ["Chat:Rag:BaseUrl"] = Rag.Origin
-        }, services => services.AddHttpClient<IRagClient, RagHttpClient>()
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false }));
+        }, services =>
+        {
+            services.RemoveAll<IRagClient>();
+            services.AddHttpClient<IRagClient, RagHttpClient>((provider, client) =>
+                client.BaseAddress = new Uri(provider.GetRequiredService<IConfiguration>()["Chat:Rag:BaseUrl"]!))
+                .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false });
+        });
     }
 
     internal static string NewPhone() => "+98912" + RandomNumberGenerator.GetInt32(1_000_000, 9_999_999)

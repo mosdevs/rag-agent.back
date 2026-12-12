@@ -11,7 +11,6 @@ The YARP gateway is the public entry point. Keep the existing `CRA.*` and servic
 | Other `/api/auth/**` | Auth | Valid user access JWT |
 | `/api/chat/**` | Chat | Valid user access JWT |
 | `/api/files/**` | File | Valid user access JWT |
-| `POST /api/rag/ask` | External Python RAG | Valid user access JWT |
 | `/hubs/chat` and its negotiation/transport subpaths | Chat | Valid user access JWT |
 | `GET /live`, `GET /ready` | Gateway | Anonymous; operational network access |
 
@@ -29,7 +28,7 @@ Fixed-window limits default to 60 requests/minute per authenticated subject and 
 
 `Api:TrustedProxies` lists exact addresses permitted to supply X-Forwarded-For and X-Forwarded-Proto; forwarding is ignored when this list is empty. The local stack assigns the gateway an explicit private address and trusts it only at backend APIs. Configure real ingress addresses at the gateway before terminating TLS elsewhere. Do not enable unrestricted forwarded-header trust. Non-probe HTTP requests redirect to HTTPS; HSTS applies outside Development. Responses include nosniff, frame restrictions, referrer and CSP headers. Swagger remains an operator/development feature on individual services, not a public wildcard proxy route.
 
-`/live` confirms the process responds; `/ready` concurrently probes `/ready` at every cluster with bounded HTTP deadlines, succeeding when each cluster has at least one healthy destination. Missing external RAG makes gateway readiness fail. Keep readiness behind operational network restrictions; it exposes only aggregate status, not addresses or exceptions.
+`/live` confirms the process responds; `/ready` concurrently probes Auth, Chat and File. Chat owns Python runtime readiness; the frozen RAG library has no HTTP cluster or public `/api/rag/ask` route. All generation goes through owned Chat sessions. Keep readiness behind operational network restrictions; it exposes only aggregate status.
 
 ## Cross-service behavior
 

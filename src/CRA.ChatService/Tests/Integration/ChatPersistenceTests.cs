@@ -41,6 +41,36 @@ public sealed class ChatPersistenceTests(ChatFixture fixture)
     }
 
     [Fact]
+    public async Task Latest_assistant_state_is_owned_and_survives_history_window_until_session_deletion()
+    {
+        var isolated = await IsolatedStore.CreateAsync(fixture).ConfigureAwait(true);
+        await using var isolatedScope = isolated.ConfigureAwait(true);
+        var repository = new MongoChatRepository(isolated.Store);
+        var now = DateTimeOffset.UtcNow;
+        var session = Session.Create(Guid.NewGuid(), Guid.NewGuid(), "clarification", now);
+        await repository.CreateAsync(session, default).ConfigureAwait(true);
+        Assert.Null(await repository.FindLastAssistantOwnedAsync(session.Id, session.UserId, default).ConfigureAwait(true));
+        var generation = Guid.NewGuid();
+        Assert.True(await repository.TryAcquireGenerationAsync(session.Id, session.UserId, generation, now, now.AddMinutes(2), default).ConfigureAwait(true));
+        await repository.AppendAsync(session.Id, session.UserId, generation, new MessageDraft("user", "question", 0, null), now, default).ConfigureAwait(true);
+        var answer = await repository.AppendAsync(session.Id, session.UserId, generation,
+            new MessageDraft("assistant", "clarify", 0, "{\"ragPending\":{\"userQuery\":\"question\",\"clarificationHistory\":[],\"clarificationQuestion\":\"clarify\"}}"), now, default).ConfigureAwait(true);
+        Assert.NotNull(answer);
+        await repository.ReleaseGenerationAsync(session.Id, session.UserId, generation, "completed", default).ConfigureAwait(true);
+        for (var index = 0; index < 21; index++)
+        {
+            var failed = Guid.NewGuid();
+            Assert.True(await repository.TryAcquireGenerationAsync(session.Id, session.UserId, failed, now, now.AddMinutes(2), default).ConfigureAwait(true));
+            await repository.AppendAsync(session.Id, session.UserId, failed, new MessageDraft("user", "interrupted", 0, null), now, default).ConfigureAwait(true);
+            await repository.ReleaseGenerationAsync(session.Id, session.UserId, failed, "failed", default).ConfigureAwait(true);
+        }
+        Assert.Equal(answer.Id, (await repository.FindLastAssistantOwnedAsync(session.Id, session.UserId, default).ConfigureAwait(true))?.Id);
+        Assert.Null(await repository.FindLastAssistantOwnedAsync(session.Id, Guid.NewGuid(), default).ConfigureAwait(true));
+        Assert.True(await repository.DeleteOwnedAsync(session.Id, session.UserId, now, default).ConfigureAwait(true));
+        Assert.Null(await repository.FindLastAssistantOwnedAsync(session.Id, session.UserId, default).ConfigureAwait(true));
+    }
+
+    [Fact]
     public async Task Concurrent_generations_are_serialized_per_user_and_replayed_requests_cannot_duplicate_messages()
     {
         var isolated = await IsolatedStore.CreateAsync(fixture).ConfigureAwait(true);

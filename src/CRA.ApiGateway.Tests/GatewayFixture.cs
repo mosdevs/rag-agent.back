@@ -40,7 +40,7 @@ public sealed class GatewayFixture : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        foreach (var service in new[] { "auth", "chat", "files", "rag" })
+        foreach (var service in new[] { "auth", "chat", "files" })
         {
             var builder = WebApplication.CreateBuilder();
             builder.Logging.ClearProviders();
@@ -129,7 +129,7 @@ public sealed class GatewayFixture : IAsyncLifetime
             return;
         }
 
-        if (context.Request.Path == "/api/rag/ask" && context.Request.Query.TryGetValue("stream", out var stream))
+        if (context.Request.Path == "/api/chat/stream" && context.Request.Query.TryGetValue("stream", out var stream))
         {
             var completion = _streamCancellation.GetOrAdd(stream.ToString(), _ =>
                 new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));

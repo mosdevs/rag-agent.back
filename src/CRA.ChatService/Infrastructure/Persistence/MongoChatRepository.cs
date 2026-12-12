@@ -215,6 +215,16 @@ public sealed class MongoChatRepository(ChatMongoStore store) : ISessionReposito
         return documents.Select(ToDomain).ToArray();
     }
 
+    public Task<Message?> FindLastAssistantOwnedAsync(Guid sessionId, Guid userId, CancellationToken cancellationToken) =>
+        TransactAsync<Message?>(async (transaction, ct) =>
+        {
+            if (!await store.Sessions.Find(transaction, Owned(sessionId, userId)).AnyAsync(ct).ConfigureAwait(false)) return null;
+            var document = await store.Messages.Find(transaction, message => message.SessionId == sessionId &&
+                message.UserId == userId && message.Role == "assistant")
+                .SortByDescending(message => message.Sequence).FirstOrDefaultAsync(ct).ConfigureAwait(false);
+            return document is null ? null : ToDomain(document);
+        }, cancellationToken);
+
     private async Task<T> TransactAsync<T>(Func<IClientSessionHandle, CancellationToken, Task<T>> action, CancellationToken cancellationToken)
     {
         using var transaction = await store.Client.StartSessionAsync(cancellationToken: cancellationToken).ConfigureAwait(false);

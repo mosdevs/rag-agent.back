@@ -14,6 +14,9 @@
 !src/CRA.AuthService/**
 !src/CRA.ChatService/
 !src/CRA.ChatService/**
+!src/CRA.RagService/
+!src/CRA.RagService/Bridge/
+!src/CRA.RagService/Bridge/rag_bridge.py
 !src/CRA.FileService/
 !src/CRA.FileService/**
 !src/CRA.ApiGateway/

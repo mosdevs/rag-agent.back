@@ -14,6 +14,7 @@ if find "$results" -name '*.trx' -print -quit | read -r _; then
 fi
 cd -- "$source_root"
 printf 'Reports: %s\n' "$results"
+python3 -B -m unittest discover -s "$source_root/CRA.RagService/Bridge/tests" -p 'test_*.py'
 "$dotnet_command" restore CRA.RagChatbot.sln --disable-parallel
 "$dotnet_command" build CRA.RagChatbot.sln --no-restore --disable-build-servers -m:1
 "$dotnet_command" format CRA.RagChatbot.sln --verify-no-changes --no-restore

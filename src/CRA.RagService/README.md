@@ -1,5 +1,7 @@
 # RAG boundary: existing external Python service
 
+**Current integration:** the backend uses the frozen Python graph through its [backend-owned subprocess bridge](Bridge/README.md). Shared corpus only; private attachments are rejected. [Audit resolution](../operations/RAG-ALIGNMENT.md) supersedes the future HTTP service assumption below. The remaining HTTP sections describe the explicit optional Http transport, not requirements imposed on the unchanged RAG project.
+
 Retrieval and generation belong to the separate `/home/mos/Desktop/rag/` repository. This backend does not implement another RAG engine. The existing `CRA.RagService` projects remain unused scaffolding; do not deploy them as the external service. The Python project's models, hierarchical retrieval, property graph and clarification workflow remain its responsibility.
 
 The Python repository currently provides a CLI/library, not HTTP endpoints. The contracts below describe what its eventual API must implement. This backend change neither edits that repository nor establishes live end-to-end operation. Do not enable File HTTP delivery until the external service supports durable ingestion, deletion and private attachment isolation.
@@ -32,7 +34,7 @@ data: [DONE]
 
 ```
 
-Each frame ends with a blank line. Empty tokens and extra JSON metadata are allowed; Chat currently persists text only, so structured citations/usage need a later explicit contract. Keep frames and lines within 16 KiB and total output within 100,000 characters. Chat requires `[DONE]` and rejects malformed UTF-8/JSON, error events, oversize output and truncated streams. A failure may send `event: error` with a sanitized error payload and must not send successful completion. Connection loss, cancellation or the two-minute generation deadline leaves the user message saved and discards partial assistant output. Chat does not automatically retry generation.
+Each frame ends with a blank line. Empty tokens and extra JSON metadata are allowed; Chat currently persists text only, so structured citations/usage need a later explicit contract. Keep frames and lines within 16,384 UTF-16 units and total output within 32,000 units, matching persisted messages. Chat requires `[DONE]` and rejects malformed UTF-8/JSON, error events, oversize output and truncated streams. A failure may send `event: error` with a sanitized error payload and must not send successful completion. Connection loss, cancellation or the two-minute generation deadline leaves the user message saved and discards partial assistant output. Chat does not automatically retry generation.
 
 For the existing Python clarification workflow, expose the complete clarification question as normal token text followed by `[DONE]`. Chat will save and display it as the assistant turn. The next question in the same authenticated owner/session can then resume the pending Python clarification. The external service must bind an opaque graph thread to that owner/session, serialize continuation and isolate it from other users. Typed clarification frames alone are unsupported by Chat's token-only protocol. Durable checkpoints, cancellation, bounded turn state and restart behavior remain external implementation work.
 

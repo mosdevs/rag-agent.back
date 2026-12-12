@@ -193,11 +193,24 @@ services:
       <<: *jwt
       AllowedHosts: localhost;chat-service
       Chat__AllowedOrigins__0: ${FRONTEND_ORIGIN:-http://localhost:5173}
-      Chat__Rag__BaseUrl: ${RAG_ORIGIN:-https://rag.example.invalid/}
+      Chat__Rag__Mode: Python
+      Chat__Rag__Python__PythonExecutable: /opt/rag-runtime/bin/python
+      Chat__Rag__Python__RagRoot: /opt/rag
       Api__TrustedProxies__0: ${GATEWAY_INTERNAL_IP:-172.30.80.10}
       RabbitMq__Host: rabbitmq
       RabbitMq__Username: cra
     secrets: [auth_public_key, chat_db_password, chat_mongo_password, rabbitmq_password]
+    volumes:
+      - type: bind
+        source: ${RAG_PROJECT_DIRECTORY:-/home/mos/Desktop/rag}
+        target: /opt/rag
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${RAG_RUNTIME_DIRECTORY:-/home/mos/Desktop/rag-runtime}
+        target: /opt/rag-runtime
+        read_only: true
+        bind: {create_host_path: false}
     networks: [backend, chat_egress]
     depends_on:
       postgres: {condition: service_healthy}
@@ -243,7 +256,6 @@ services:
       ASPNETCORE_HTTPS_PORTS: "8443"
       Kestrel__Certificates__Default__Path: /run/secrets/gateway_tls
       Gateway__AllowedOrigins__0: ${FRONTEND_ORIGIN:-http://localhost:5173}
-      ReverseProxy__Clusters__rag__Destinations__d1__Address: ${RAG_ORIGIN:-https://rag.example.invalid/}
     ports: [127.0.0.1:8443:8443]
     secrets: [auth_public_key, gateway_tls_password, {source: gateway_tls, target: gateway_tls}]
     networks:
