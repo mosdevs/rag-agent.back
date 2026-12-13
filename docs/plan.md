@@ -343,12 +343,12 @@ Implementation notes (2026-12-12):
 - [x] Require explicit authoritative snapshot/deletion semantics; missing records in a partial export do not authorize deletion
 - [ ] Implement and validate external incremental ingestion, durable checkpoints, reconciliation and revision publication
 
-### 6.3 Real corpus and external acceptance gates
+### 6.3 Real corpus and external acceptance gates (Python service responsibility)
 - [ ] Obtain an approved real CRA export and record its provenance, redistribution rights, audience and accepted field mapping
 - [ ] If the source is Parquet, perform a separately reviewed conversion and retain the original export hash/conversion recipe; the backend tool supports JSON/JSONL/CSV only
 - [ ] Approve/enforce the `cra_corpus` access policy in external retrieval before ranking, graph traversal, parent merging, caching and citations; a preparation scope reference does not grant access
-- [ ] Implement the external adapter/import contract and run a real controlled bulk load with shared-hierarchy and both-store indexing progress
-- [ ] Verify representative Persian search relevance, source citations, insufficient-evidence behavior and corpus/private-upload isolation on the real dataset
+- [ ] Implement the external adapter/import contract and run a real controlled bulk load with shared-hierarchy and both-store indexing progress **(Python service)**
+- [ ] Verify representative Persian search relevance, source citations, insufficient-evidence behavior and corpus/private-upload isolation on the real dataset **(Python service)**
 
 Implementation notes (2026-12-12):
 - The existing `CRA.RagService` API and service layers remain scaffolding; only an offline preparation utility is added. No database, schema, package, model/provider or Python-repository change is introduced. See [ADR 0006](adr/0006-cra-dataset-preparation.md) and the [preparation runbook](../src/CRA.RagService/Tools/DatasetPreparation/README.md).
@@ -444,6 +444,8 @@ Phase 8 implementation notes (2026-12-12): ADR 0008 records the deployable backe
 
 ## Open Decisions (Track Resolution)
 
+### Backend Decisions
+
 | Decision | Options | Status | Resolution |
 |----------|---------|--------|------------|
 | Auth identity, credentials, and registration delivery | Phone hashing, distributed OTP, refresh rotation, event privacy | ☑ Resolved | [ADR 0001](adr/0001-auth-security-and-consistency.md): keyed phone lookup, PostgreSQL coordination, RS256, token families, transactional outbox |
@@ -453,11 +455,21 @@ Phase 8 implementation notes (2026-12-12): ADR 0008 records the deployable backe
 | CRA dataset ingestion | Offline preparation, corpus scope and external generation publication | ☑ Backend preparation/design resolved; real corpus/import pending | [ADR 0006](adr/0006-cra-dataset-preparation.md): initial reviewed bulk preparation; external incremental execution and corpus acceptance remain gated |
 | RAG service ownership | New .NET service vs existing external Python service | ☑ Resolved | [ADR 0004](adr/0004-external-python-rag-integration.md): existing Python owns RAG; backend-only HTTP/event integration |
 | Backend testing and operational telemetry | Durable parent identity, native instrumentation, private monitoring and acceptance boundaries | ☑ Backend resolved; live acceptance pending | [ADR 0007](adr/0007-testing-and-observability.md): controlled cross-service acceptance, additive trace metadata, bounded metrics and explicit runtime/provider gates |
-| Persian text normalization | Hazm, custom, none | ☐ Pending | |
-| Reranker model | BGE-Reranker-v2-M3, none | ☐ Pending | |
 | Deployment target | K8s (Aspire → K8s), Azure Container Apps, VMs | ☐ Pending | |
 | Multi-tenancy | Single org vs multi-org | ☐ Pending | |
 | Chat history retention | TTL 1 year, manual delete | ☐ Pending | |
+
+### External Python RAG Decisions (Not Backend Scope — See ADR 0004)
+
+| Decision | Options | Status | Resolution |
+|----------|---------|--------|------------|
+| Persian text normalization | Hazm, custom, none | ☐ Pending | Python owns chunking/normalization; backend preserves raw extraction |
+| Reranker model | BGE-Reranker-v2-M3, none | ☐ Pending | Python owns retrieval pipeline; backend does not enforce |
+| Embedding model | BGE-M3 (1024-dim) vs OpenAI text-embedding-3-large (3072-dim) | ☐ Pending | Architecture target: BGE-M3; Python currently uses OpenAI |
+| Generation model | Qwen2.5-14B vs OpenAI gpt-5.6-luna | ☐ Pending | Architecture target: Qwen2.5; Python currently uses OpenAI |
+| Vector store | pgvector + HNSW vs LlamaIndex file-based | ☐ Pending | Architecture target: pgvector; Python currently uses LlamaIndex |
+| Chunking strategy | 512 tokens / 64 overlap vs Hierarchical 2048/512/128 | ☐ Pending | Architecture target: 512/64; Python currently uses Hierarchical |
+| Hybrid search | pgvector + tsvector BM25 + RRF vs AutoMergingRetriever | ☐ Pending | Architecture target: BM25+RRF; Python currently uses AutoMergingRetriever |
 
 ---
 

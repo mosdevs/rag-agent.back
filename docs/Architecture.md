@@ -54,22 +54,40 @@ A **.NET 10** microservices backend for a Persian RAG chatbot with:
 - **Queries**: `GetSessions`, `GetMessages`, `SearchMessages`
 - **Events published**: `SessionCreated`, `MessageSent`, `SessionDeleted`
 
-### 3. RAG Service (Knowledge & Retrieval)
+### 3. RAG Service (Knowledge & Retrieval) — External Python Service
 
-**Accepted boundary update (2026-12-12):** RAG already lives in the separate Python repository `/home/mos/Desktop/rag/`. It owns LlamaIndex hierarchical/property-graph retrieval and LangGraph clarification/generation. Per the user, this backend integrates with that service and leaves its code unchanged; it does not implement a second RAG engine. [ADR 0004](adr/0004-external-python-rag-integration.md) supersedes the .NET/pgvector/BGE-M3/Qwen examples below for this boundary. Existing `CRA.RagService` projects are unused scaffolding. See the [integration runbook](../src/CRA.RagService/README.md) for required HTTP/SSE, File delivery, acknowledgment and ownership contracts. The current project at `/home/mos/Desktop/rag/` is a CLI/library: `main.py` reads with `input()` and calls `stream_turn` in-process. It has no HTTP server, JWT validation, File client/callback, Dockerfile, locked dependency manifest, or deployment resources. Live Chat integration and private upload indexing remain pending external work; this backend repository does not package or alter the Python project.
+**Accepted boundary (ADR 0004):** The RAG engine lives in the separate Python repository `/home/mos/Desktop/rag/` and owns all retrieval, chunking, embeddings, graph indexes, and generation. This backend **does not implement a RAG engine**. It integrates with the external Python service via:
 
-**Accepted dataset preparation update (2026-12-12):** [ADR 0006](adr/0006-cra-dataset-preparation.md) and the [dataset preparation runbook](../src/CRA.RagService/Tools/DatasetPreparation/README.md) define the Phase 6 backend scope. An offline utility under `CRA.RagService/Tools/DatasetPreparation` validates JSON/JSONL/CSV and emits original, unchunked CRA documents with stable identities, revision/content hashes, citation provenance, explicit corpus-policy references and resumable preparation manifests. The external Python adapter must map document identity/text/metadata into its shared hierarchy and both retrieval stores; that adapter and real indexing remain pending. `accessScope: cra_corpus` and `prepared` status grant neither public access nor searchable/indexed state. No real CRA export was found in the backend or Python repository, and no bulk load, HNSW build or search-quality validation is claimed. Parquet conversion requires separately recorded original-export provenance. The .NET RAG API remains undeployed scaffolding, and the Python repository remains unchanged.
+- **Subprocess bridge** (current): `CRA.RagService/Bridge/rag_bridge.py` calls the Python graph as a library for shared-corpus queries
+- **HTTP/SSE API** (future): `POST /api/rag/ask`, `POST /api/rag/ingest`, `POST /api/rag/delete` — requires Python service to implement authenticated endpoints
+- **File ingestion callback**: `POST /api/files/internal/{id}/ingested` — backend receives completion acknowledgment
 
-**Bounded Context**: Document ingestion, vector search, answer generation
-- **Ingestion pipeline**: CRA dataset + user uploads → chunk → embed → store
-- **Embeddings**: **BGE-M3** on H200 (1024-dim, Persian-optimized)
-- **Vector store**: **pgvector** with HNSW index (`DocumentChunk.Embedding vector(1024)`)
-- **Hybrid search**: Vector similarity + PostgreSQL `tsvector` BM25
-- **Reranking**: Optional cross-encoder (pluggable)
-- **Generation**: **Qwen2.5-14B** on H200 via vLLM/TGI (streaming)
-- **Commands**: `IngestDocument`, `DeleteDocument`, `Reindex`
-- **Queries**: `Search`, `Ask` (full RAG pipeline)
-- **Events consumed**: `DocumentReadyForIngestion`
+**Current Python RAG state (CLI/library only):**
+- `main.py` reads via `input()` and calls `stream_turn` in-process
+- **No HTTP server**, no JWT validation, no File client/callback
+- **No Dockerfile**, no locked dependencies, no deployment manifests
+- **Global indexes only** — no private upload isolation (ownership filtering not implemented)
+- **In-memory checkpoints only** (`InMemorySaver`) — no durable clarification continuation
+- Uses **OpenAI models** (`gpt-5.6-luna`, `text-embedding-3-large`), **not** BGE-M3/Qwen2.5
+- Uses **LlamaIndex file-based stores**, not pgvector/HNSW
+
+**Backend integration scope (implemented):**
+- Subprocess bridge for shared-corpus queries (`rag_bridge.py`)
+- `PythonRagClient` / `RagHttpClient` for future HTTP integration
+- Chat rejects private attachments when `Chat__Rag__SupportsAttachments=false`
+- File HTTP ingestion disabled by default (`File__Rag__Enabled=false`)
+- Clarification state reconstructed from committed assistant metadata
+- Dataset preparation tool (offline, `CRA.RagService/Tools/DatasetPreparation`)
+
+**External Python RAG work required (not in this repository):**
+- HTTP/SSE server with JWT authentication (`/api/rag/ask`, `/api/rag/ingest`, `/api/rag/delete`, `/ready`, `/health`)
+- Private upload isolation (ownership filtering in retrievers before ranking)
+- Durable checkpointing (replace `InMemorySaver` with `PostgresSaver`/`SqliteSaver`)
+- Ingestion/deletion APIs with 202 durable acceptance, idempotency, tombstones
+- Docker/K8s deployment, locked dependencies, OpenTelemetry, health probes
+- Model/infrastructure alignment per architecture decision (Option A: BGE-M3/Qwen/pgvector or Option B: accept OpenAI/LlamaIndex)
+
+See [ADR 0004](adr/0004-external-python-rag-integration.md), [integration runbook](../src/CRA.RagService/README.md), and [FinalRagBackFix.md](../FinalRagBackFix.md) for details.
 
 ### 4. File Service (Document Management)
 **Bounded Context**: File upload, storage, text extraction
@@ -352,24 +370,24 @@ record DocumentIngested(Guid DocumentId, int ChunkCount, DateTimeOffset Timestam
 
 ---
 
-## RAG Pipeline (Persian, H200 GPU)
+## External Python RAG Specification (Requirements for Python Service)
 
-### Embedding Model: BGE-M3
-- **Dimensions**: 1024
-- **Max tokens**: 8192
-- **Persian support**: Excellent (trained on multilingual data)
-- **Deployment**: vLLM / TGI on H200 (FP8 quantization for throughput)
-- **Batch size**: 32-64 for ingestion throughput
+**Per ADR 0004**, the following are **requirements for the external Python RAG service** (`/home/mos/Desktop/rag/`), not backend implementation tasks. The backend integrates via subprocess bridge (current) or HTTP/SSE (future).
 
-### Generation Model: Qwen2.5-14B-Instruct
-- **Context**: 32K tokens (sufficient for RAG + history)
-- **Persian**: Native support, instruction-tuned
-- **Deployment**: vLLM with PagedAttention, streaming enabled
-- **Quantization**: AWQ 4-bit or FP8 for H200
+### Embedding Model (Architecture Target)
+- **Model**: BGE-M3 (1024-dimensional, Persian-optimized)
+- **Deployment**: vLLM / TGI on H200 (FP8 quantization)
+- **Current Python reality**: OpenAI `text-embedding-3-large` (3072-dim) — **diverges from architecture**
 
-### Chunking Strategy
+### Generation Model (Architecture Target)
+- **Model**: Qwen2.5-14B-Instruct
+- **Context**: 32K tokens
+- **Deployment**: vLLM with PagedAttention, streaming
+- **Current Python reality**: OpenAI `gpt-5.6-luna` via LangChain — **diverges from architecture**
+
+### Chunking Strategy (Architecture Target)
 ```csharp
-// RecursiveCharacterTextSplitter with Persian-aware separators
+// RecursiveCharacterTextSplitter with Persian-aware separators (token budgets)
 var splitter = new RecursiveCharacterTextSplitter(
     chunkSize: 512,           // tokens (not chars)
     chunkOverlap: 64,
@@ -378,8 +396,9 @@ var splitter = new RecursiveCharacterTextSplitter(
     ]
 );
 ```
+**Current Python reality**: LlamaIndex `HierarchicalNodeParser` (2048/512/128 tokens) — **diverges**
 
-### Hybrid Search Query
+### Hybrid Search (Architecture Target)
 ```sql
 -- Vector similarity (pgvector HNSW)
 SELECT id, content, 1 - (embedding <=> $1) AS similarity
@@ -388,7 +407,7 @@ WHERE source_type = 'cra_dataset' OR source_id IN ($2)  -- user's attached files
 ORDER BY embedding <=> $1
 LIMIT 20;
 
--- BM25 (PostgreSQL tsvector)
+-- BM25 (PostgreSQL tsvector) — verify Persian config supports intended behavior
 SELECT id, content, ts_rank_cd(to_tsvector('persian', content), plainto_tsquery('persian', $1)) AS rank
 FROM document_chunks
 WHERE to_tsvector('persian', content) @@ plainto_tsquery('persian', $1)
@@ -397,25 +416,57 @@ LIMIT 20;
 
 -- Combine: RRF (Reciprocal Rank Fusion) or weighted score
 ```
+**Current Python reality**: `AutoMergingRetriever` + `PGRetriever` (synonym + vector) — **diverges**
 
-### RAG Ask Endpoint
+### Required HTTP/SSE Contract (Must Match Backend Expectations)
+
+**Endpoints:**
 ```
-POST /api/rag/ask
-{
-  "question": "مراحل صدور مجوزURLConnection چیست؟",
-  "sessionId": "guid",
-  "attachedFileIds": ["guid1", "guid2"],
-  "options": {
-    "topK": 5,
-    "useHybridSearch": true,
-    "rerank": true,
-    "temperature": 0.3,
-    "maxTokens": 2048
-  }
-}
+POST /api/rag/ask          # SSE streaming with JWT auth
+POST /api/rag/ingest       # Document ingestion (202 durable acceptance)
+POST /api/rag/delete       # Document deletion (202 durable acceptance)
+POST /api/rag/ready        # Health/readiness probe
+GET  /api/rag/health       # Liveness probe
 ```
 
-**Response**: Server-Sent Events (SSE) or SignalR streaming tokens
+**Authentication:**
+- RS256 JWT validation (signature, issuer, audience, expiry, subject)
+- Derive `user_id` from `sub` claim — **never** trust body `userId`
+- Scope retrieval to authenticated user before ranking/graph traversal/parent merge
+- Reject requests with `attachedFileIds` until private isolation implemented
+
+**SSE Contract:**
+```
+data: {"token": " Persian token text"}
+
+data: {"token": " continuation"}
+
+data: [DONE]
+```
+- UTF-8 only, strict JSON per frame
+- `[DONE]` required for successful completion
+- `event: error` for failures (no `[DONE]` after error)
+- Frame/line limits: 16,384 UTF-16 units
+- Total output limit: 32,000 UTF-16 units
+
+**Clarification Contract:**
+- Return full clarification question as **normal token text** followed by `[DONE]`
+- Next turn: same authenticated user/session resumes pending state
+- External service must bind opaque graph thread to `user_id` + `session_id`
+- Serialize continuation, isolate from other users
+- **Durable checkpoints required** (not `InMemorySaver`)
+
+### Deployment & Operations (Python Service Must Provide)
+- Dockerfile with multi-stage build (runtime + model deps)
+- docker-compose.yml for local dev (with model serving)
+- Kubernetes manifests (Deployment, Service, HPA, PDB, NetworkPolicy)
+- Health/readiness endpoints (`/health`, `/ready`)
+- Locked dependencies (`requirements.lock` via `pip-tools` or `uv`)
+- Security scanning (Trivy, Snyk, or GitHub Dependabot)
+- OpenTelemetry instrumentation (traces, metrics, logs)
+- Structured JSON logging (UTC, correlation IDs)
+- Graceful shutdown (SIGTERM handling, in-flight request drain)
+- GPU resource requests/limits for H200
 
 ---
 
@@ -469,12 +520,15 @@ src/
 │   ├── CRA.ChatService.Infrastructure/# EF Core, MongoDB, SignalR, RabbitMQ
 │   └── CRA.ChatService.Tests/
 │
-├── CRA.RagService/
-│   ├── CRA.RagService.Api/            # Controllers, Program.cs
-│   ├── CRA.RagService.Application/    # Ingestion, Search, Ask handlers
-│   ├── CRA.RagService.Domain/         # DocumentChunk, EmbeddingProvider, LlmProvider
-│   ├── CRA.RagService.Infrastructure/ # EF Core (pgvector), vLLM clients, RabbitMQ
-│   └── CRA.RagService.Tests/
+├── CRA.RagService/                    # UNUSED SCAFFOLDING — see ADR 0004
+│   ├── Bridge/                        # rag_bridge.py (subprocess integration) ✅ ACTIVE
+│   ├── Tools/
+│   │   └── DatasetPreparation/        # Offline CRA corpus preparation ✅ ACTIVE
+│   ├── CRA.RagService.Api/            # NOT USED (scaffolding)
+│   ├── CRA.RagService.Application/    # NOT USED (scaffolding)
+│   ├── CRA.RagService.Domain/         # NOT USED (scaffolding)
+│   ├── CRA.RagService.Infrastructure/ # NOT USED (scaffolding)
+│   └── CRA.RagService.Tests/          # NOT USED (scaffolding)
 │
 ├── CRA.FileService/
 │   ├── CRA.FileService.Api/           # Controllers, Program.cs
@@ -485,7 +539,7 @@ src/
 │
 ├── CRA.ApiGateway/                    # YARP, Program.cs
 │
-└── docker-compose.yml                 # Full local stack
+└── docker-compose.yml                 # Full local stack (4 backend services + infra)
 ```
 
 ---
@@ -557,7 +611,6 @@ volumes:
 |---------|---------|---------|
 | `Microsoft.EntityFrameworkCore` | 9.0+ | ORM |
 | `Npgsql.EntityFrameworkCore.PostgreSQL` | 9.0+ | PostgreSQL provider |
-| `pgvector.EntityFrameworkCore` | 0.2+ | Vector support |
 | `MongoDB.Driver` | 3.0+ | MongoDB |
 | `MongoDB.Driver.GridFS` | 3.0+ | GridFS |
 | `MassTransit.RabbitMQ` | 8.3+ | Message broker |
@@ -573,6 +626,8 @@ volumes:
 | `Yarp.ReverseProxy` | 2.2+ | API Gateway |
 | `OpenTelemetry.Extensions.Hosting` | 1.9+ | Observability |
 
+**Note:** `pgvector.EntityFrameworkCore` and vLLM client packages belong to the **Python RAG service** (`requirements.lock`), not this backend. The `CRA.RagService` scaffolding is unused per ADR 0004.
+
 ---
 
 ## Implementation Priority
@@ -580,7 +635,7 @@ volumes:
 1. **Week 1**: Solution structure, Shared Kernel, Auth Service (OTP + JWT)
 2. **Week 2**: Chat Service (SignalR, MongoDB, Sessions/Messages)
 3. **Week 3**: File Service (GridFS, Text extraction, Event publishing)
-4. **Week 4**: RAG Service (pgvector, BGE-M3, Qwen2.5, Hybrid search)
+4. **Week 4**: External RAG Integration (bridge, contracts, dataset prep) — Python implements retrieval
 5. **Week 5**: API Gateway (YARP), Integration, Docker, Observability
 
 ---
