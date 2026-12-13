@@ -115,6 +115,7 @@ public sealed class PythonRagHubTests(ChatFixture fixture)
         var root = directory?.FullName ?? throw new DirectoryNotFoundException("Cannot locate backend source root.");
         return new PythonRagOptions
         {
+            PythonExecutable = PythonTestRuntime.Executable,
             RagRoot = Path.Combine(root, "CRA.RagService", "Bridge", "tests", "fixtures", "rag"),
             BridgePath = Path.Combine(root, "CRA.RagService", "Bridge", "rag_bridge.py")
         };

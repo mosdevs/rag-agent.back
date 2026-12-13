@@ -3,6 +3,7 @@
 import argparse
 from contextlib import redirect_stderr, redirect_stdout
 import importlib
+import importlib.metadata
 import json
 import logging
 import os
@@ -18,6 +19,16 @@ MAXIMUM_PENDING_UNITS = 6_000
 MAXIMUM_MESSAGES = 20
 MAXIMUM_TOKEN_UNITS = 4_000
 MAXIMUM_CLARIFICATION_ROUNDS = 4
+RUNTIME_PACKAGES = (
+    "langgraph", "langchain-core", "langchain-openai", "llama-index-core",
+    "llama-index-embeddings-openai", "llama-index-llms-openai",
+    "llama-index-readers-file", "nest-asyncio2", "pydantic", "python-dotenv",
+)
+RUNTIME_FILES = (
+    "graph.py", "main.py", "config.py",
+    "storage/hierarchical/docstore.json", "storage/knowledge_graph/docstore.json",
+)
+PROVIDER_SETTINGS = ("OPENAI_API_KEY", "OPENAI_API_BASE")
 
 
 class InvalidRequest(ValueError):
@@ -117,8 +128,7 @@ def load_runtime(root, load_indexes=True):
     directory = Path(root).resolve(strict=True)
     if not directory.is_dir():
         raise OSError()
-    for relative in ("graph.py", "main.py", "config.py",
-                     "storage/hierarchical/docstore.json", "storage/knowledge_graph/docstore.json"):
+    for relative in RUNTIME_FILES:
         if not (directory / relative).is_file():
             raise OSError()
         with (directory / relative).open("rb") as source:
@@ -136,6 +146,80 @@ def load_runtime(root, load_indexes=True):
     if load_indexes:
         main_module.load_retrievers()
     return graph_module, message_module
+
+
+def diagnose_runtime(root):
+    """Inspect local prerequisites without importing the RAG or calling providers."""
+    issues = []
+    missing_packages = []
+    for package in RUNTIME_PACKAGES:
+        try:
+            importlib.metadata.version(package)
+        except importlib.metadata.PackageNotFoundError:
+            missing_packages.append(package)
+    if missing_packages:
+        issues.append({
+            "code": "MISSING_PACKAGES", "packages": missing_packages,
+            "action": "Install the backend Bridge/requirements.lock into this interpreter "
+                      "with -m pip install --require-hashes -r <requirements.lock>.",
+        })
+    try:
+        directory = Path(root).resolve(strict=True)
+        if not directory.is_dir():
+            raise OSError()
+    except (OSError, RuntimeError, ValueError):
+        issues.append({
+            "code": "RAG_ROOT_UNAVAILABLE",
+            "action": "Set --rag-root to the existing Python RAG checkout directory.",
+        })
+    else:
+        missing_files = []
+        for relative in RUNTIME_FILES:
+            try:
+                with (directory / relative).open("rb") as source:
+                    source.read(1)
+            except OSError:
+                missing_files.append(relative)
+        if missing_files:
+            issues.append({
+                "code": "RAG_FILES_UNAVAILABLE", "files": missing_files,
+                "action": "Restore the checkout files and its existing hierarchical/property-graph indexes. "
+                          "To build missing indexes, follow the RAG README after provider setup; "
+                          "index construction calls the configured providers.",
+            })
+        settings = dict(os.environ)
+        needs_dotenv = any(name not in settings for name in PROVIDER_SETTINGS)
+        dotenv_unverified = False
+        if needs_dotenv and (directory / ".env").is_file():
+            try:
+                dotenv = importlib.import_module("dotenv")
+                # Match load_dotenv's environment precedence, including interpolation,
+                # without mutating this process environment.
+                values = dotenv.main.DotEnv(directory / ".env", encoding="utf-8", override=False).dict()
+                settings = {**values, **settings}
+            except (Exception, SystemExit):
+                dotenv_unverified = True
+                issues.append({
+                    "code": "PROVIDER_FILE_UNVERIFIED",
+                    "action": "Install python-dotenv from requirements.lock and check that the RAG .env "
+                              "is readable UTF-8, then rerun --diagnose. Values are never printed.",
+                })
+        missing_settings = [name for name in PROVIDER_SETTINGS
+                            if not str(settings.get(name) or "").strip() and
+                            (not dotenv_unverified or name in os.environ)]
+        if missing_settings:
+            issues.append({
+                "code": "MISSING_PROVIDER_SETTINGS", "settings": missing_settings,
+                "action": "Set nonempty provider values in this process environment or the RAG .env. "
+                          "An existing empty environment variable overrides the .env value.",
+            })
+    return {
+        "diagnosticsPassed": not issues,
+        "pythonVersion": ".".join(map(str, sys.version_info[:3])),
+        "issues": issues,
+        "nextStep": "After resolving these issues, run --check with the same interpreter and --rag-root. "
+                    "Diagnostics do not establish import compatibility, full index integrity or model access.",
+    }
 
 
 def token_parts(text):
@@ -231,11 +315,30 @@ def write_event(output, value):
 def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rag-root", required=True)
-    parser.add_argument("--check", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--diagnose", action="store_true",
+                      help="Report local package, provider-setting and index prerequisites without model calls.")
     options = parser.parse_args(arguments)
     sys.dont_write_bytecode = True
     output = sys.stdout
     emit = lambda value: write_event(output, value)
+    if options.diagnose:
+        logging.disable(logging.CRITICAL)
+        with open(os.devnull, "w", encoding="utf-8") as discard, redirect_stdout(discard), redirect_stderr(discard):
+            try:
+                report = diagnose_runtime(options.rag_root)
+            except (Exception, SystemExit):
+                report = {
+                    "diagnosticsPassed": False,
+                    "issues": [{
+                        "code": "DIAGNOSTICS_UNAVAILABLE",
+                        "action": "Check that this interpreter's package metadata and the RAG directory are readable, "
+                                  "then rerun --diagnose.",
+                    }],
+                }
+        emit(report)
+        return 0 if report["diagnosticsPassed"] else 1
     try:
         request = None if options.check else read_request(sys.stdin.buffer)
     except InvalidRequest:

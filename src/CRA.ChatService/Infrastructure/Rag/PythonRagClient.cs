@@ -40,7 +40,8 @@ public sealed class PythonRagClient(IOptions<PythonRagOptions> options, PythonRa
     };
     private static readonly string[] EnvironmentNames =
     [
-        "PATH", "LD_LIBRARY_PATH", "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE",
+        "PATH", "SystemRoot", "WINDIR", "TEMP", "TMP",
+        "LD_LIBRARY_PATH", "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE",
         "OPENAI_API_KEY", "OPENAI_API_BASE", "LANGSMITH_API_KEY", "LANGSMITH_PROJECT",
         "LANGSMITH_ENDPOINT", "LANGSMITH_WORKSPACE_ID", "LANGSMITH_TRACING"
     ];

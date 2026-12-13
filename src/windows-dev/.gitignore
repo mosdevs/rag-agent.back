@@ -1,0 +1,2 @@
+# Ad hoc key generation stays local; configure.py owns the service key pair.
+keys/

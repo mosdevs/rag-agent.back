@@ -7,6 +7,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 
 BRIDGE_PATH = Path(__file__).resolve().parents[1] / "rag_bridge.py"
@@ -196,11 +197,114 @@ class GraphAdaptationTests(unittest.TestCase):
         self.assertTrue(all(bridge.utf16_length(piece) <= 4_000 for piece in pieces))
 
 
+class DiagnosticsTests(unittest.TestCase):
+    def dotenv(self, values=None, error=None):
+        def factory(*args, **kwargs):
+            self.assertFalse(kwargs["override"])
+            if error is not None:
+                raise error
+            return SimpleNamespace(dict=lambda: values)
+        return SimpleNamespace(main=SimpleNamespace(DotEnv=factory))
+
+    def checkout(self, directory, files=bridge.RUNTIME_FILES):
+        root = Path(directory)
+        for relative in files:
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("raise RuntimeError('PRIVATE CONTENT MUST NOT BE IMPORTED')", encoding="utf-8")
+        return root
+
+    def test_complete_prerequisites_do_not_import_rag_or_echo_provider_values(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.checkout(directory)
+            with patch.object(bridge.importlib.metadata, "version", return_value="1.0"), \
+                    patch.dict(bridge.os.environ, {"OPENAI_API_KEY": "private-key",
+                                                  "OPENAI_API_BASE": "https://private-provider.invalid"}, clear=True), \
+                    patch.object(bridge.importlib, "import_module") as imports:
+                report = bridge.diagnose_runtime(root)
+            self.assertTrue(report["diagnosticsPassed"])
+            self.assertEqual([], report["issues"])
+            imports.assert_not_called()
+            self.assertNotIn("private-key", json.dumps(report))
+            self.assertNotIn("private-provider", json.dumps(report))
+            self.assertNotIn(str(root), json.dumps(report))
+
+    def test_missing_packages_indexes_and_provider_settings_are_reported_together(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.checkout(directory, files=("main.py", "graph.py", "config.py"))
+            with patch.object(bridge.importlib.metadata, "version",
+                              side_effect=bridge.importlib.metadata.PackageNotFoundError), \
+                    patch.dict(bridge.os.environ, {}, clear=True):
+                report = bridge.diagnose_runtime(root)
+            self.assertFalse(report["diagnosticsPassed"])
+            issues = {issue["code"]: issue for issue in report["issues"]}
+            self.assertEqual(set(bridge.RUNTIME_PACKAGES), set(issues["MISSING_PACKAGES"]["packages"]))
+            self.assertEqual(["storage/hierarchical/docstore.json", "storage/knowledge_graph/docstore.json"],
+                             issues["RAG_FILES_UNAVAILABLE"]["files"])
+            self.assertEqual(list(bridge.PROVIDER_SETTINGS), issues["MISSING_PROVIDER_SETTINGS"]["settings"])
+
+    def test_empty_environment_overrides_dotenv_and_never_prints_dotenv_secrets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.checkout(directory)
+            (root / ".env").write_text("OPENAI_API_KEY=private-file-key", encoding="utf-8")
+            dotenv = self.dotenv({
+                "OPENAI_API_KEY": "private-file-key", "OPENAI_API_BASE": "https://private-file-provider.invalid"})
+            with patch.object(bridge.importlib.metadata, "version", return_value="1.0"), \
+                    patch.object(bridge.importlib, "import_module", return_value=dotenv), \
+                    patch.dict(bridge.os.environ, {"OPENAI_API_KEY": ""}, clear=True):
+                report = bridge.diagnose_runtime(root)
+            self.assertEqual(["OPENAI_API_KEY"], report["issues"][0]["settings"])
+            self.assertNotIn("private-file-key", json.dumps(report))
+            self.assertNotIn("private-file-provider", json.dumps(report))
+
+    def test_provider_file_can_satisfy_settings_without_exposing_contents(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.checkout(directory)
+            (root / ".env").touch()
+            dotenv = self.dotenv({
+                "OPENAI_API_KEY": "private-file-key", "OPENAI_API_BASE": "https://provider.invalid"})
+            with patch.object(bridge.importlib.metadata, "version", return_value="1.0"), \
+                    patch.object(bridge.importlib, "import_module", return_value=dotenv), \
+                    patch.dict(bridge.os.environ, {}, clear=True):
+                report = bridge.diagnose_runtime(root)
+            self.assertTrue(report["diagnosticsPassed"])
+            self.assertEqual([], report["issues"])
+
+    def test_unreadable_or_unparseable_provider_file_is_sanitized_and_not_assumed_missing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.checkout(directory)
+            (root / ".env").touch()
+            dotenv = self.dotenv(error=OSError("PRIVATE SECRET AND FILE PATH"))
+            with patch.object(bridge.importlib.metadata, "version", return_value="1.0"), \
+                    patch.object(bridge.importlib, "import_module", return_value=dotenv), \
+                    patch.dict(bridge.os.environ, {}, clear=True):
+                report = bridge.diagnose_runtime(root)
+            self.assertEqual(["PROVIDER_FILE_UNVERIFIED"], [issue["code"] for issue in report["issues"]])
+            self.assertNotIn("PRIVATE", json.dumps(report))
+
+    def test_unexpected_diagnostic_errors_and_library_output_are_sanitized(self):
+        def fail(root):
+            print("PRIVATE LIBRARY OUTPUT")
+            print("PRIVATE LIBRARY ERROR", file=sys.stderr)
+            raise OSError("PRIVATE PATH AND SECRET")
+        output, errors = io.StringIO(), io.StringIO()
+        with patch.object(bridge, "diagnose_runtime", side_effect=fail), \
+                bridge.redirect_stdout(output), bridge.redirect_stderr(errors):
+            result = bridge.main(["--rag-root", "PRIVATE ROOT", "--diagnose"])
+        self.assertEqual(1, result)
+        report = json.loads(output.getvalue())
+        self.assertEqual("DIAGNOSTICS_UNAVAILABLE", report["issues"][0]["code"])
+        self.assertNotIn("PRIVATE", output.getvalue())
+        self.assertEqual("", errors.getvalue())
+
+
 class ProcessProtocolTests(unittest.TestCase):
-    def run_bridge(self, request=None, root=FIXTURE_ROOT, check=False):
+    def run_bridge(self, request=None, root=FIXTURE_ROOT, check=False, diagnose=False):
         command = [sys.executable, "-B", "-u", str(BRIDGE_PATH), "--rag-root", str(root)]
         if check:
             command.append("--check")
+        if diagnose:
+            command.append("--diagnose")
         payload = "" if request is None else json.dumps(request, ensure_ascii=False)
         return subprocess.run(command, input=payload, capture_output=True, text=True, timeout=10)
 
@@ -231,6 +335,16 @@ class ProcessProtocolTests(unittest.TestCase):
             result = self.run_bridge(root=directory, check=True)
         self.assertEqual(1, result.returncode)
         self.assertEqual({"error": "RAG_UNAVAILABLE"}, json.loads(result.stdout))
+        self.assertEqual("", result.stderr)
+
+    def test_diagnostics_uses_its_own_protocol_without_reading_a_generation_request(self):
+        result = self.run_bridge({"question": "PRIVATE QUESTION"},
+                                 root="/PRIVATE-MISSING-RAG-ROOT", diagnose=True)
+        self.assertEqual(1, result.returncode)
+        report = json.loads(result.stdout)
+        self.assertFalse(report["diagnosticsPassed"])
+        self.assertIn("RAG_ROOT_UNAVAILABLE", [issue["code"] for issue in report["issues"]])
+        self.assertNotIn("PRIVATE", result.stdout)
         self.assertEqual("", result.stderr)
 
     def test_invalid_input_fails_before_loading_missing_runtime(self):

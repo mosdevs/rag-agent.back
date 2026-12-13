@@ -21,7 +21,7 @@ builder.Services.AddCors(options => options.AddPolicy("frontend", policy =>
     var origins = builder.Configuration.GetSection("Gateway:AllowedOrigins").Get<string[]>() ?? [];
     if (origins.Length > 0)
         policy.WithOrigins(origins).WithMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
-            .WithHeaders("Authorization", "Content-Type", "X-Correlation-ID", "X-SignalR-User-Agent")
+            .WithHeaders("Authorization", "Content-Type", "X-Correlation-ID", "X-SignalR-User-Agent", "X-Requested-With")
             .WithExposedHeaders("X-Correlation-ID", "Retry-After").AllowCredentials();
 }));
 builder.Services.AddReverseProxy()

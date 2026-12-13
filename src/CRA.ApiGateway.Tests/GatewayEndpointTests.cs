@@ -253,6 +253,53 @@ public sealed class GatewayEndpointTests(GatewayFixture fixture)
     }
 
     [Fact]
+    public async Task Browser_signalr_negotiation_preflight_allows_client_headers()
+    {
+        using var factory = new GatewayApiFactory(fixture);
+        using var client = factory.CreateHttpsClient();
+        using var request = new HttpRequestMessage(HttpMethod.Options, "/hubs/chat/negotiate");
+        request.Headers.Add("Origin", "https://frontend.test");
+        request.Headers.Add("Access-Control-Request-Method", "POST");
+        request.Headers.Add("Access-Control-Request-Headers", "authorization,content-type,x-signalr-user-agent,x-requested-with");
+        using var response = await client.SendAsync(request).ConfigureAwait(true);
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Equal("https://frontend.test", Assert.Single(response.Headers.GetValues("Access-Control-Allow-Origin")));
+        Assert.Equal("true", Assert.Single(response.Headers.GetValues("Access-Control-Allow-Credentials")));
+        var headers = string.Join(",", response.Headers.GetValues("Access-Control-Allow-Headers"))
+            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        foreach (var header in new[] { "authorization", "content-type", "x-signalr-user-agent", "x-requested-with" })
+            Assert.Contains(headers, value => string.Equals(value, header, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task Browser_signalr_preflight_rejects_unlisted_origins()
+    {
+        using var factory = new GatewayApiFactory(fixture);
+        using var client = factory.CreateHttpsClient();
+        using var request = new HttpRequestMessage(HttpMethod.Options, "/hubs/chat/negotiate");
+        request.Headers.Add("Origin", "https://foreign.test");
+        request.Headers.Add("Access-Control-Request-Method", "POST");
+        request.Headers.Add("Access-Control-Request-Headers", "authorization,x-requested-with");
+        using var response = await client.SendAsync(request).ConfigureAwait(true);
+        Assert.False(response.Headers.Contains("Access-Control-Allow-Origin"));
+    }
+
+    [Fact]
+    public async Task Browser_signalr_preflight_does_not_allow_unlisted_headers()
+    {
+        using var factory = new GatewayApiFactory(fixture);
+        using var client = factory.CreateHttpsClient();
+        using var request = new HttpRequestMessage(HttpMethod.Options, "/hubs/chat/negotiate");
+        request.Headers.Add("Origin", "https://frontend.test");
+        request.Headers.Add("Access-Control-Request-Method", "POST");
+        request.Headers.Add("Access-Control-Request-Headers", "authorization,x-unapproved-header");
+        using var response = await client.SendAsync(request).ConfigureAwait(true);
+        var allowed = string.Join(",", response.Headers.GetValues("Access-Control-Allow-Headers"))
+            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        Assert.DoesNotContain(allowed, value => string.Equals(value, "x-unapproved-header", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task Browser_hub_transport_from_an_unlisted_origin_is_rejected()
     {
         using var factory = new GatewayApiFactory(fixture);

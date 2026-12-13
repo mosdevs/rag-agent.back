@@ -4,6 +4,7 @@ source_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 export PYTHONDONTWRITEBYTECODE=1
 python3 "$source_root/ci/test_delivery.py"
 python3 -B -m unittest discover -s "$source_root/CRA.RagService/Bridge/tests" -p 'test_*.py'
+python3 -B -m unittest discover -s "$source_root/windows-dev/tests" -p 'test_*.py'
 for script in "$source_root/ci/"*.sh "$source_root/docker/"*.sh; do bash -n "$script"; done
 scratch=$(mktemp -d)
 repo_root=$(cd -- "$source_root/.." && pwd)

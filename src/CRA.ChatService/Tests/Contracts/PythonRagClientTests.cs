@@ -7,6 +7,7 @@ using Xunit;
 
 namespace CRA.ChatService.Tests.Contracts;
 
+[Collection(PythonProcessEnvironmentCollection.Name)]
 public sealed class PythonRagClientTests
 {
     [Fact]
@@ -16,6 +17,7 @@ public sealed class PythonRagClientTests
         using var limiter = new PythonRagProcessLimiter();
         var options = Options.Create(new PythonRagOptions
         {
+            PythonExecutable = PythonTestRuntime.Executable,
             RagRoot = Path.Combine(root, "CRA.RagService", "Bridge", "tests", "fixtures", "rag"),
             BridgePath = Path.Combine(root, "CRA.RagService", "Bridge", "rag_bridge.py")
         });
@@ -91,12 +93,20 @@ public sealed class PythonRagClientTests
     [Fact]
     public async Task Requests_are_written_as_JSON_stdin_and_service_environment_is_not_inherited()
     {
+        using var environment = new EnvironmentScope(new Dictionary<string, string>
+        {
+            ["Auth__Jwt__PrivateKeyPem"] = "test-auth-secret",
+            ["ConnectionStrings__ChatDatabase"] = "test-database-secret",
+            ["File__Rag__ServiceToken"] = "test-file-secret",
+            ["RabbitMq__Password"] = "test-broker-secret",
+            ["PYTHONPATH"] = Path.GetTempPath()
+        });
         using var fixture = new ScriptFixture("""
             import json, os, sys
             request = json.load(sys.stdin)
             assert set(request) == {'question','messages','pending'}
             assert request['messages'] == [{'role':'user','content':'previous'}]
-            assert not any(name.startswith(('Auth__','ConnectionStrings__','File__')) for name in os.environ)
+            assert not any(name.startswith(('Auth__','ConnectionStrings__','File__','RabbitMq__')) for name in os.environ)
             assert 'HOME' not in os.environ and 'PYTHONPATH' not in os.environ
             print(json.dumps({'token':request['question']},ensure_ascii=False))
             print(json.dumps({'done':True,'pending':None}))
@@ -106,6 +116,34 @@ public sealed class PythonRagClientTests
         {
             Messages = [new RagMessage("user", "previous")]
         }).ConfigureAwait(true)));
+    }
+
+    [Fact]
+    public async Task Python_process_preserves_Windows_runtime_and_temporary_directory_environment()
+    {
+        var windowsRoot = Environment.GetEnvironmentVariable("SystemRoot") ?? Path.GetTempPath();
+        var expected = new Dictionary<string, string>
+        {
+            ["SystemRoot"] = windowsRoot,
+            ["WINDIR"] = windowsRoot,
+            ["TEMP"] = Path.GetTempPath(),
+            ["TMP"] = Path.GetTempPath()
+        };
+        using var environment = new EnvironmentScope(expected);
+        using var fixture = new ScriptFixture("""
+            import json, os, sys, tempfile
+            json.load(sys.stdin)
+            with tempfile.TemporaryFile() as temporary:
+                temporary.write(b'working')
+            values = {name: os.environ.get(name) for name in ('SystemRoot','WINDIR','TEMP','TMP')}
+            print(json.dumps({'token':json.dumps(values)}))
+            print(json.dumps({'done':True,'pending':None}))
+            """);
+        var output = string.Concat(await CollectAsync(fixture.Client, Request()).ConfigureAwait(true));
+        var actual = JsonSerializer.Deserialize<Dictionary<string, string>>(output);
+        Assert.NotNull(actual);
+        Assert.Equal(expected.Count, actual.Count);
+        foreach (var (name, value) in expected) Assert.Equal(value, actual[name]);
     }
 
     [Fact]
@@ -196,16 +234,16 @@ public sealed class PythonRagClientTests
     }
 
     [Theory]
-    [InlineData("/usr/bin/python3", "/srv/rag", "/srv/bridge.py", true)]
-    [InlineData("python3", "/srv/rag", "/srv/bridge.py", false)]
-    [InlineData("/usr/bin/python3", "../rag", "/srv/bridge.py", false)]
-    [InlineData("/usr/bin/python3", "/srv/rag", "bridge.py", false)]
-    public void Python_configuration_requires_absolute_paths(string executable, string root, string bridge, bool expected) =>
+    [InlineData("absolute", true)]
+    [InlineData("relative-executable", false)]
+    [InlineData("relative-root", false)]
+    [InlineData("relative-bridge", false)]
+    public void Python_configuration_requires_absolute_paths(string scenario, bool expected) =>
         Assert.Equal(expected, PythonRagOptions.IsValid(new PythonRagOptions
         {
-            PythonExecutable = executable,
-            RagRoot = root,
-            BridgePath = bridge
+            PythonExecutable = scenario == "relative-executable" ? "python3" : Path.Combine(Path.GetTempPath(), "python"),
+            RagRoot = scenario == "relative-root" ? "../rag" : Path.GetTempPath(),
+            BridgePath = scenario == "relative-bridge" ? "bridge.py" : Path.Combine(Path.GetTempPath(), "bridge.py")
         }));
 
     private static RagRequest Request(string question = "question") => new(Guid.NewGuid(), Guid.NewGuid(), question, []);
@@ -235,7 +273,12 @@ public sealed class PythonRagClientTests
             Directory.CreateDirectory(directory);
             var bridge = Path.Combine(directory, "bridge.py");
             File.WriteAllText(bridge, script);
-            Client = new PythonRagClient(Options.Create(new PythonRagOptions { RagRoot = directory, BridgePath = bridge }), limiter);
+            Client = new PythonRagClient(Options.Create(new PythonRagOptions
+            {
+                PythonExecutable = PythonTestRuntime.Executable,
+                RagRoot = directory,
+                BridgePath = bridge
+            }), limiter);
         }
 
         public void Dispose()
@@ -244,4 +287,26 @@ public sealed class PythonRagClientTests
             Directory.Delete(directory, recursive: true);
         }
     }
+
+    private sealed class EnvironmentScope : IDisposable
+    {
+        private readonly Dictionary<string, string?> original;
+
+        public EnvironmentScope(IReadOnlyDictionary<string, string> values)
+        {
+            original = values.Keys.ToDictionary(name => name, Environment.GetEnvironmentVariable);
+            foreach (var (name, value) in values) Environment.SetEnvironmentVariable(name, value);
+        }
+
+        public void Dispose()
+        {
+            foreach (var (name, value) in original) Environment.SetEnvironmentVariable(name, value);
+        }
+    }
+}
+
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class PythonProcessEnvironmentCollection
+{
+    public const string Name = "Python process environment";
 }

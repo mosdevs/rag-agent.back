@@ -9,7 +9,7 @@ Requirements: Docker Engine, Compose 2.20+ (for the root file's `include`), Open
 Run the following from the repository root. The root `docker-compose.yml` includes this model; when using this file directly, add `-f src/docker/compose.yml` to each Compose command.
 
 ```sh
-cp .env.example .env
+cp src/docker/env.example .env
 sh src/docker/prepare-local-secrets.sh
 docker compose config --quiet
 docker compose build

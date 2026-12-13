@@ -2,6 +2,7 @@
 import argparse
 import os
 from pathlib import Path
+import shutil
 import subprocess
 
 HERE = Path(__file__).resolve().parent
@@ -22,18 +23,32 @@ def compose(*args):
         '-f', 'src/windows-dev/compose.vs.yml', *args, env=env)
 
 
-def migrate():
+def dotnet_environment():
     env = dict(os.environ, DOTNET_ROLL_FORWARD='Major')
+    configured = env.get('DOTNET_COMMAND')
+    local = ROOT / '.dotnet' / ('dotnet.exe' if os.name == 'nt' else 'dotnet')
+    command = shutil.which(configured) if configured else str(local) if local.is_file() else shutil.which('dotnet')
+    if not command:
+        raise SystemExit('Install the SDK pinned in global.json, or set DOTNET_COMMAND to its dotnet executable.')
+    executable = Path(command).resolve()
+    env['DOTNET_ROOT'] = str(executable.parent)
+    env['DOTNET_HOST_PATH'] = str(executable)
+    env['PATH'] = str(executable.parent) + os.pathsep + env.get('PATH', '')
+    return str(executable), env
+
+
+def migrate():
+    dotnet, env = dotnet_environment()
     tools = STATE / 'tools'
     ef = tools / ('dotnet-ef.exe' if os.name == 'nt' else 'dotnet-ef')
     if not ef.exists():
-        run('dotnet', 'tool', 'install', 'dotnet-ef', '--version', '9.0.3', '--tool-path', str(tools), env=env)
+        run(dotnet, 'tool', 'install', 'dotnet-ef', '--version', '9.0.3', '--tool-path', str(tools), env=env)
     for name, db in (('Auth', 'auth'), ('Chat', 'chat'), ('File', 'files')):
         project = f'src/CRA.{name}Service/Infrastructure'
         password = (SECRET / (db + '_db_password')).read_text().strip()
         connection = f'Host=127.0.0.1;Port=55432;Database=cra_{db};Username=cra_{db};Password={password}'
         print('Applying local migrations for', name, flush=True)
-        run('dotnet', 'build', project, '-m:1', env=env)
+        run(dotnet, 'build', project, '-m:1', env=env)
         run(str(ef), 'database', 'update', '--no-build', '--project', project, '--startup-project', project,
             env={**env, 'ConnectionStrings__' + name + 'Database': connection})
 
@@ -42,7 +57,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('up', 'migrate', 'status', 'stop', 'logs'))
     action = parser.parse_args().action
-    if not (SECRET / 'auth_db_password').is_file():
+    if action in ('up', 'migrate') and not (SECRET / 'auth_db_password').is_file():
         raise SystemExit('Run configure.py first. Preserve the original secrets for existing Docker volumes.')
     if action == 'up':
         # Windows checkouts can use CRLF. Leave the tracked files untouched.

@@ -18,9 +18,9 @@
 ## Connection
 
 - Use `https://localhost:8443` locally. Trust the local gateway certificate in the browser. Configure the origin per environment without a trailing slash or an extra `/api` or `/v1` prefix.
-- Compose allows `http://localhost:5173` by default. A different scheme, host or port requires updating `FRONTEND_ORIGIN`. Gateway and Chat both check the hub origin. For a development proxy, forward `/api` and `/hubs/chat` including WebSocket upgrades.
+- Compose allows `http://localhost:5173` by default. A different scheme, host or port requires updating `FRONTEND_ORIGIN`. For Windows/Visual Studio, use `windows-dev/configure.py --frontend-origin` as described in the [Windows guide](windows-dev/README.md). Gateway and Chat both check the hub origin. For a development proxy, forward `/api` and `/hubs/chat` including WebSocket upgrades.
 - Send `Authorization: Bearer <accessToken>` except on the three anonymous application POSTs below. Ownership comes from the JWT. Omit `X-User-ID` and user IDs from public request bodies.
-- Gateway CORS allows `Authorization`, `Content-Type`, `X-Correlation-ID` and `X-SignalR-User-Agent`. It exposes `X-Correlation-ID` and `Retry-After`. A client adding `X-Requested-With` can fail preflight. Use a same-origin proxy or the WebSocket-only example below if needed.
+- Gateway CORS allows `Authorization`, `Content-Type`, `X-Correlation-ID`, `X-SignalR-User-Agent` and `X-Requested-With`, including browser SignalR negotiation. It exposes `X-Correlation-ID` and `Retry-After`.
 - Use `application/json` for JSON bodies. GET and DELETE have no body. Success JSON contains the object directly. Skip JSON parsing for empty responses and read successful downloads as binary.
 - Replace `{id}` with a nonzero UUID. Dates are ISO 8601 strings with offsets, e.g. `2026-12-13T08:00:00+00:00`. Counts, versions and cursors are integers. No write requires a version header.
 

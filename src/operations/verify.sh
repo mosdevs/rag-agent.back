@@ -20,6 +20,7 @@ TMPDIR=$(mktemp -d "$source_root/TestResults/tmp.XXXXXXXX")
 trap 'rm -rf -- "$TMPDIR"' EXIT
 printf 'Reports: %s\n' "$results"
 python3 -B -m unittest discover -s "$source_root/CRA.RagService/Bridge/tests" -p 'test_*.py'
+python3 -B -m unittest discover -s "$source_root/windows-dev/tests" -p 'test_*.py'
 "$dotnet_command" restore CRA.RagChatbot.sln --disable-parallel
 "$dotnet_command" build CRA.RagChatbot.sln --no-restore --disable-build-servers -m:1
 "$dotnet_command" format CRA.RagChatbot.sln --verify-no-changes --no-restore

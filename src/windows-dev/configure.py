@@ -7,10 +7,12 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import subprocess
 import sys
+from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 
 HERE = Path(__file__).resolve().parent
@@ -27,6 +29,39 @@ for name in ('Auth', 'Chat', 'File'):
 def check(condition, message):
     if not condition:
         raise SystemExit(message)
+
+
+def frontend_origin(value):
+    message = ('Supply an http:// or https:// frontend origin, such as http://localhost:3000, '
+               'without credentials, a path, query, fragment or trailing slash.')
+    try:
+        parts = urlsplit(value)
+        host, port = parts.hostname, parts.port
+        if not host:
+            raise ValueError()
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            labels = host.rstrip('.').split('.')
+            if re.fullmatch(r'[0-9.]+', host) or len(host) > 253 or not all(
+                    re.fullmatch(r'[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?', label) for label in labels):
+                raise ValueError()
+            canonical_host = host.lower()
+        else:
+            canonical_host = address.compressed
+        authority_pattern = r'\[[0-9a-fA-F:.]+\](?::[0-9]+)?' if ':' in host else r'[^:]+(?::[0-9]+)?'
+        if (parts.scheme not in ('http', 'https') or parts.username is not None or parts.password is not None
+                or value != parts.scheme + '://' + parts.netloc or chr(92) in value or '%' in parts.netloc
+                or re.fullmatch(authority_pattern, parts.netloc) is None
+                or any(character.isspace() or ord(character) < 32 or ord(character) == 127 for character in value)
+                or port == 0 or parts.netloc.endswith(':')):
+            raise ValueError()
+    except ValueError:
+        raise argparse.ArgumentTypeError(message) from None
+    authority = '[' + canonical_host + ']' if ':' in host else canonical_host
+    if port is not None and port != {'http': 80, 'https': 443}[parts.scheme]:
+        authority += ':' + str(port)
+    return parts.scheme + '://' + authority
 
 
 def write(path, value):
@@ -121,6 +156,8 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ip', required=True, type=ipaddress.IPv4Address)
+    parser.add_argument('--frontend-origin', type=frontend_origin, default=ORIGIN,
+                        help='Exact browser origin allowed by Gateway, Chat and File (default: %(default)s)')
     parser.add_argument('--rag', type=Path, help='Real RAG checkout. Omit for controlled test mode.')
     parser.add_argument('--sms-template', type=int, help='Prompt privately for the matching SMS.ir key')
     parser.add_argument('--renew', action='store_true', help='Replace only the local gateway certificate')
@@ -132,7 +169,13 @@ def main():
     bridge = SRC / 'CRA.RagService' / 'Bridge'
     rag = args.rag.resolve() if args.rag else bridge / 'tests' / 'fixtures' / 'rag'
     print('Checking', 'REAL RAG' if args.rag else 'CONTROLLED FIXTURE', rag, flush=True)
-    subprocess.run([sys.executable, '-B', '-u', str(bridge / 'rag_bridge.py'), '--rag-root', str(rag), '--check'], check=True)
+    try:
+        subprocess.run([sys.executable, '-B', '-u', str(bridge / 'rag_bridge.py'), '--rag-root', str(rag), '--check'], check=True)
+    except (OSError, subprocess.CalledProcessError):
+        raise SystemExit('RAG prerequisite check failed. Run configure.py with the Python interpreter containing '
+                         'the bridge requirements.lock dependencies. For --rag, configure the model environment '
+                         "and build the separate RAG checkout's indexes first. See CRA.RagService/Bridge/README.md. "
+                         'No local keys or service settings were changed.') from None
     configure_keys(ip, args.renew)
     template = STATE / 'template.txt'
     if args.sms_template is not None:
@@ -146,7 +189,7 @@ def main():
         cfg = {f'{name}:Jwt:{k}': v for k, v in jwt.items()}
         if name != 'Auth':
             cfg[name + ':Jwt:PublicKeyPem'] = get('auth_public_key')
-            cfg[name + ':AllowedOrigins:0'] = ORIGIN
+            cfg[name + ':AllowedOrigins:0'] = args.frontend_origin
         if name != 'Gateway':
             db = {'Chat': 'chat', 'Auth': 'auth', 'File': 'files'}[name]
             cfg['ConnectionStrings:' + name + 'Database'] = (
@@ -181,7 +224,7 @@ def main():
                     'applicationUrl': 'https://localhost:8443', 'environmentVariables': {'ASPNETCORE_ENVIRONMENT': 'Development'}}}}, indent=2))
         user_settings(name, cfg)
     print('SMS:', 'configured' if template.exists() else 'disabled. Use --sms-template with your authorized template for login.')
-    print('Frontend origin', ORIGIN, '  Gateway', 'https://' + ip + ':8443')
+    print('Frontend origin', args.frontend_origin, '  Gateway', 'https://' + ip + ':8443')
 
 
 if __name__ == '__main__':

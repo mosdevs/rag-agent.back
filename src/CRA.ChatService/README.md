@@ -14,14 +14,16 @@ From `src`, use the repository-pinned SDK (`../.dotnet/dotnet` locally). Supply 
 | `Chat__Jwt__Issuer`, `Chat__Jwt__Audience` | Match Auth's access tokens |
 | `Chat__Jwt__KeyId`, `Chat__Jwt__PublicKeyPem` | Auth's current key identifier and RSA public key (at least 2048 bits) |
 | `Chat__Jwt__PreviousPublicKeys__<kid>` | Optional previous RSA public keys during rotation |
-| `Chat__Rag__BaseUrl` | RAG service root URL; HTTPS required except loopback development HTTP |
+| `Chat__Rag__Mode` | `Python` for the existing graph (default); `Http` only for an independently implemented HTTP provider |
+| `Chat__Rag__Python__PythonExecutable`, `Chat__Rag__Python__RagRoot` | Absolute interpreter and separate RAG checkout paths, including dependencies, provider settings and built indexes |
+| `Chat__Rag__BaseUrl` | Required only in `Http` mode; HTTPS except loopback development HTTP |
 | `Chat__AllowedOrigins__0` | Explicit frontend origin; empty list denies browser cross-origin access |
 | `AllowedHosts` | Deployment hostnames |
 | `RabbitMq__Host`, `RabbitMq__Username`, `RabbitMq__Password`, `RabbitMq__VirtualHost` | Broker configuration |
 
 Shared observability also accepts `ConnectionStrings__postgres`, `mongodb`, `rabbitmq`, `redis` and standard OTLP environment variables. Keep each credential private. Hub request URL logging is suppressed and automatic hub URL tracing is excluded to avoid query credential exposure; configure gateway/proxy access logs to omit query strings too.
 
-MongoDB **must** run as a replica set (including single-node development) or sharded cluster: authoritative mutations and outbox writes use majority transactions. Startup checks this prerequisite and creates indexes. The inherited root Compose standalone MongoDB configuration needs replica-set initialization before running Chat; it is not a ready Chat stack. No TTL is installed: retention and organization tenancy remain open decisions.
+MongoDB **must** run as a replica set (including single-node development) or sharded cluster: authoritative mutations and outbox writes use majority transactions. Startup checks this prerequisite and creates indexes. The current Compose model includes a `mongo-init` job; wait for it to exit successfully before starting Chat. No TTL is installed: retention and organization tenancy remain open decisions.
 
 Apply the generated PostgreSQL migration explicitly before starting the API. Use EF CLI 9.0.3 matching this repository's EF provider:
 
