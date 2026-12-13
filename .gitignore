@@ -11,3 +11,15 @@ src/.docker/
 **/TestResults/
 *.trx
 *.binlog
+
+# Visual Studio
+.vs/
+**/.vs/
+
+# Docker image archives
+*.tar
+*.tar.gz
+
+# Private keys
+
+src/windows-dev/auth-private.pem
