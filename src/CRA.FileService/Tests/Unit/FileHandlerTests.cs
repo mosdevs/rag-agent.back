@@ -28,6 +28,7 @@ public sealed class FileHandlerTests
         Assert.True(source.CanRead);
         Assert.Equal("processing", result.Value.Status);
         Assert.Equal(source.Length, result.Value.SizeBytes);
+        Assert.Same(source, setup.WrittenContent);
         Assert.Equal(1, setup.Reservations);
         Assert.Single(setup.Blobs);
         Assert.Equal("متن پرونده", Encoding.UTF8.GetString(setup.Blobs.Values.Single()));
@@ -237,6 +238,7 @@ public sealed class FileHandlerTests
         public Dictionary<string, byte[]> Blobs { get; } = [];
         public List<string> Order { get; } = [];
         public UploadedFile? File { get; private set; }
+        public Stream? WrittenContent { get; private set; }
         public int Reservations { get; private set; }
         public UploadFileCommandHandler Upload => new(Repository.Object, Storage.Object, Extractor.Object, Clock);
         public ProcessFileCommandHandler Process => new(Repository.Object, Storage.Object, Extractor.Object, Scanner.Object, Clock);
@@ -260,7 +262,7 @@ public sealed class FileHandlerTests
                 { File!.CompleteProcessing(textId, hash, now); Order.Add("extracted"); return true; });
             Storage.Setup(x => x.WriteAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .Returns(async (string id, Stream content, string _, CancellationToken token) =>
-                { using var target = new MemoryStream(); await content.CopyToAsync(target, token).ConfigureAwait(true); Blobs[id] = target.ToArray(); Order.Add("write"); });
+                { WrittenContent = content; using var target = new MemoryStream(); await content.CopyToAsync(target, token).ConfigureAwait(true); Blobs[id] = target.ToArray(); Order.Add("write"); });
             Storage.Setup(x => x.OpenReadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string id, CancellationToken _) => new MemoryStream(Blobs[id], writable: false));
             Extractor.Setup(x => x.ValidateAsync(It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -310,5 +312,33 @@ public sealed class FileHandlerTests
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task UploadPreservesASeekableStreamsStartingPositionAndStoresOnlyItsRemainingBytes()
+    {
+        var setup = new HandlerFixture();
+        using var source = new MemoryStream("xxvalid text"u8.ToArray());
+        source.Position = 2;
+
+        var result = await setup.Upload.Handle(new UploadFileCommand(Owner, "private.txt", "text/plain", source), CancellationToken.None).ConfigureAwait(true);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(10, result.Value.SizeBytes);
+        Assert.Same(source, setup.WrittenContent);
+        Assert.Equal("valid text", Encoding.UTF8.GetString(setup.Blobs.Values.Single()));
+    }
+
+    [Fact]
+    public async Task SeekableOversizedUploadIsRejectedBeforeStorageReservation()
+    {
+        var setup = new HandlerFixture();
+        using var source = new MemoryStream(new byte[UploadedFile.MaxSizeBytes + 1]);
+
+        var result = await setup.Upload.Handle(new UploadFileCommand(Owner, "file.txt", "text/plain", source), CancellationToken.None).ConfigureAwait(true);
+
+        Assert.True(result.IsFailed);
+        Assert.Equal(0, setup.Reservations);
+        Assert.Empty(setup.Blobs);
     }
 }

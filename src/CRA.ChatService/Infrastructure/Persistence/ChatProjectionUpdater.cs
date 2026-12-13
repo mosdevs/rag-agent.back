@@ -98,7 +98,7 @@ public sealed class ChatProjectionUpdater(ChatMongoStore store, ChatDbContext db
         return count;
     }
 
-    private static ChatChangedV1 RebuildNotification(SessionDocument session, Guid? messageId) =>
+    private ChatChangedV1 RebuildNotification(SessionDocument session, Guid? messageId) =>
         new(Guid.NewGuid(), session.Id, session.UserId, messageId, session.IsDeleted ? "session.deleted" : messageId is null ? "session.created" : "message.sent",
-            session.Version, DateTimeOffset.UtcNow, session.Id, null);
+            session.Version, timeProvider.GetUtcNow(), session.Id, null);
 }

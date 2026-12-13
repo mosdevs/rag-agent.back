@@ -25,7 +25,7 @@ The repository release script applies the namespace, restrictive policy and Exte
 
 Every release needs reviewed, separate per-service database credentials and an audited database backup. Migration identities require their service schema's DDL rights for that job; runtime identities use only their existing least-privilege service grants. Each runtime ConnectionStrings__*Database value must set PostgreSQL SSL Mode=VerifyFull;Root Certificate=/run/trust/ca-bundle.crt; Chat/File MongoDB URIs must enable TLS and validate certificates. Migration jobs use PostgreSQL TLS verify-full, PGSSLROOTCERT=/run/trust/ca-bundle.crt, and the infrastructure-provided DNS name plus a CA-valid certificate. The migration image applies the reviewed idempotent SQL and serializes concurrent migration runners with an advisory lock. Migration application still needs the ordinary operator backup/change policy.
 
-The repository SDK is pinned to .NET 10 RC2 and the runtime Docker base is also prerelease. This is an explicit production release blocker: an environment may run only images promoted from a reviewed, supported, security-serviced .NET release. Do not deploy current prerelease images to production. A release must first change the repository SDK/runtime pins coherently, rebuild, verify and publish images. The production template does not resolve that framework lifecycle decision.
+The repository now pins .NET SDK 10.0.405 and ASP.NET Core runtime 10.0.16. This resolves the former prerelease-framework blocker. The example images and host-specific values still require a reviewed release build, vulnerability scan, published immutable digests, and approved infrastructure settings before deployment.
 
 ## Hostnames, certificates, and HTTPS
 

@@ -1,9 +1,12 @@
 {
   "sdk": {
-    "version": "10.0.100-rc.2.25502.107",
-    "allowPrerelease": true,
-    "rollForward": "latestFeature",
-    "paths": [".dotnet", "$host$"],
-    "errorMessage": "Required .NET SDK not found. Run ./install-dotnet.sh to install it locally."
+    "version": "10.0.405",
+    "allowPrerelease": false,
+    "rollForward": "disable",
+    "paths": [
+      ".dotnet",
+      "$host$"
+    ],
+    "errorMessage": "Run ./install-dotnet.sh from the repository root to install the pinned .NET 10 SDK."
   }
 }

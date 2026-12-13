@@ -1,5 +1,5 @@
-# Keep the repository SDK unchanged; image digests were resolved from the official registries.
-FROM mcr.microsoft.com/dotnet/sdk:10.0.100-rc.2-noble@sha256:ed46c853a4f100ba7aab2394e9fb9f9b8989e93346b04632dbce11e5da7623d8 AS sdk
+# Use the SDK from global.json and the runtime from the same servicing release.
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405-noble@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd AS sdk
 WORKDIR /source
 COPY global.json Directory.Build.props Directory.Packages.props ./
 
@@ -34,12 +34,12 @@ RUN case "$SERVICE" in AuthService|ChatService|FileService) project="src/CRA.$SE
 
 # Installing the pinned design tool does not depend on application source.
 FROM sdk AS ef-tools
-ENV DOTNET_ROLL_FORWARD=Major DOTNET_ROLL_FORWARD_TO_PRERELEASE=1
+ENV DOTNET_ROLL_FORWARD=Major
 RUN dotnet tool install dotnet-ef --version 9.0.3 --tool-path /tools
 
 FROM build AS migration-build
 ARG SERVICE
-ENV DOTNET_ROLL_FORWARD=Major DOTNET_ROLL_FORWARD_TO_PRERELEASE=1
+ENV DOTNET_ROLL_FORWARD=Major
 COPY --from=ef-tools /tools /tools
 RUN case "$SERVICE" in AuthService|ChatService|FileService) ;; *) exit 1 ;; esac \
     && /tools/dotnet-ef migrations script --idempotent --configuration Release --no-build \
@@ -54,7 +54,7 @@ COPY src/docker/migrate.sh /migrations/migrate.sh
 USER postgres
 ENTRYPOINT ["/bin/sh", "/migrations/migrate.sh"]
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.0-rc.2-noble@sha256:5b201bc57156a9f70d58a86112dc7a8217cf3a885740a8fe914b0782ee09647e AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-noble@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7 AS runtime
 ARG SERVICE
 ENV CRA_SERVICE=$SERVICE ASPNETCORE_HTTP_PORTS=8080 ASPNETCORE_ENVIRONMENT=Production DOTNET_EnableDiagnostics=0
 WORKDIR /app

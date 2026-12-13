@@ -18,22 +18,29 @@ public sealed class UploadFileCommandHandler(IFileRepository files, IFileStorage
             !UploadedFile.IsSupportedFormat(request.OriginalName, request.MimeType) || request.Content is null || !request.Content.CanRead)
             return Result.Fail<FileResponse>(Errors.BadRequest("A valid PDF, DOCX or TXT upload is required."));
 
-        var options = new FileStreamOptions
-        {
-            Mode = FileMode.CreateNew,
-            Access = FileAccess.ReadWrite,
-            Share = FileShare.None,
-            Options = FileOptions.Asynchronous | FileOptions.DeleteOnClose
-        };
-        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        var staged = new FileStream(Path.Combine(Path.GetTempPath(), "cra-upload-" + Guid.NewGuid().ToString("N")), options);
-        await using var stagedLifetime = staged.ConfigureAwait(false);
+        var staged = request.Content;
+        FileStream? temporary = staged.CanSeek ? null : CreateStagingFile();
+        using var temporaryLifetime = temporary;
+        long startPosition = 0;
+        long size;
         try
         {
-            await CopyBoundedAsync(request.Content, staged, cancellationToken).ConfigureAwait(false);
-            if (staged.Length == 0) return Result.Fail<FileResponse>(Errors.BadRequest("Empty files are not supported."));
-            staged.Position = 0;
+            if (temporary is null)
+            {
+                startPosition = staged.Position;
+                size = staged.Length - startPosition;
+            }
+            else
+            {
+                await CopyBoundedAsync(staged, temporary, cancellationToken).ConfigureAwait(false);
+                size = temporary.Length;
+                staged = temporary;
+            }
+            if (size <= 0) return Result.Fail<FileResponse>(Errors.BadRequest("Empty files are not supported."));
+            if (size > UploadedFile.MaxSizeBytes) return Result.Fail<FileResponse>(Errors.BadRequest("File exceeds the maximum allowed size."));
+            staged.Position = temporary is null ? startPosition : 0;
             await extractor.ValidateAsync(staged, request.OriginalName.Trim(), request.MimeType, cancellationToken).ConfigureAwait(false);
+            staged.Position = temporary is null ? startPosition : 0;
         }
         catch (FileContentException)
         {
@@ -42,13 +49,12 @@ public sealed class UploadFileCommandHandler(IFileRepository files, IFileStorage
 
         var id = Guid.NewGuid();
         var file = UploadedFile.Create(id, request.UserId, request.OriginalName, request.MimeType,
-            staged.Length, id.ToString("N"), timeProvider.GetUtcNow());
+            size, id.ToString("N"), timeProvider.GetUtcNow());
         await files.CreateAsync(file, cancellationToken).ConfigureAwait(false);
         try
         {
-            staged.Position = 0;
             await storage.WriteAsync(file.GridFsId, staged, file.MimeType, cancellationToken).ConfigureAwait(false);
-            if (!await files.CompleteUploadAsync(id, request.UserId, staged.Length, timeProvider.GetUtcNow(), cancellationToken).ConfigureAwait(false))
+            if (!await files.CompleteUploadAsync(id, request.UserId, size, timeProvider.GetUtcNow(), cancellationToken).ConfigureAwait(false))
                 return Result.Fail<FileResponse>(Errors.Conflict("The upload is no longer available."));
         }
         catch
@@ -81,5 +87,18 @@ public sealed class UploadFileCommandHandler(IFileRepository files, IFileStorage
         {
             ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
         }
+    }
+
+    private static FileStream CreateStagingFile()
+    {
+        var options = new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.ReadWrite,
+            Share = FileShare.None,
+            Options = FileOptions.Asynchronous | FileOptions.DeleteOnClose
+        };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        return new FileStream(Path.Combine(Path.GetTempPath(), "cra-upload-" + Guid.NewGuid().ToString("N")), options);
     }
 }

@@ -5,7 +5,7 @@ x-backend: &backend
   read_only: true
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
-  tmpfs: [/tmp:rw,noexec,nosuid,size=128m,mode=1777]
+  tmpfs: ["/tmp:rw,noexec,nosuid,size=128m,mode=1777"]
   pids_limit: 256
   mem_limit: 768m
   cpus: 2
@@ -62,7 +62,7 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    tmpfs: [/tmp:rw,noexec,nosuid,size=32m,mode=1777]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=32m,mode=1777"]
     environment:
       HOME: /tmp
       MONGOSH_DISABLE_TELEMETRY: "1"
@@ -96,7 +96,7 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    tmpfs: [/tmp:rw,noexec,nosuid,size=8m,mode=1777]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=8m,mode=1777"]
     entrypoint: [/bin/sh, -ec, 'umask 077; printf "appendonly yes\ndir /data\nrequirepass %s\n" "$$(cat /run/secrets/redis_password)" > /tmp/redis.conf; exec redis-server /tmp/redis.conf']
     secrets: [redis_password]
     volumes: [redis_data:/data]
@@ -235,7 +235,7 @@ services:
       RabbitMq__Username: cra
     secrets: [auth_public_key, files_db_password, file_mongo_password, rabbitmq_password]
     networks: [backend, file_egress]
-    tmpfs: [/tmp:rw,noexec,nosuid,size=512m,mode=1777]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=512m,mode=1777"]
     mem_limit: 1536m
     depends_on:
       postgres: {condition: service_healthy}

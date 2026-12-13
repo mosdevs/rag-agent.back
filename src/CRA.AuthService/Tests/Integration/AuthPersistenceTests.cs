@@ -192,10 +192,7 @@ public sealed class AuthPersistenceTests(AuthPersistenceFixture fixture) : IClas
         Assert.Single(outcomes.Where(x => x.IsFailed));
         var check = fixture.CreateDb();
         await using var checkScope = check.ConfigureAwait(true);
-        var challenge = await check.OtpChallenges.SingleAsync(x => x.PhoneHash == Hasher.Hash(phone)).ConfigureAwait(true);
-        Assert.True(challenge.Consumed);
-        Assert.NotEqual(sms.Codes[phone.Value], challenge.CodeHash);
-        Assert.Equal(64, challenge.CodeHash.Length);
+        Assert.Empty(await check.OtpChallenges.Where(x => x.PhoneHash == Hasher.Hash(phone)).ToListAsync().ConfigureAwait(true));
     }
 
     [Fact]

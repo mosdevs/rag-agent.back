@@ -429,7 +429,7 @@ Implementation notes (2026-12-12):
 - [x] Set initial CPU, memory, ephemeral-storage and parser scratch limits; configure External Secrets contracts, verified edge and service TLS, and restrictive NetworkPolicy templates
 - [ ] Apply real public/private endpoints, trusted proxy addresses, controller/CA/secret-store identities and restrictive egress addresses from the selected hosting environment
 - [ ] Configure managed Auth/Chat/File PostgreSQL, MongoDB replica-set and RabbitMQ infrastructure; their provider and host are open decisions. Python-owned vector indexes/pgvector are outside this backend deployment
-- [ ] Complete production deployment only after replacing prerelease .NET 10 RC2 SDK/runtime pins with an approved, supported release; no framework upgrade or production deployment was authorized here
+- [ ] Complete production deployment using the pinned supported .NET 10.0.405 SDK and 10.0.16 runtime after approved hosting, external RAG, registry and security gates; no production deployment was authorized here
 
 ### 8.3 CI/CD Pipeline
 - [x] Add GitHub Actions PR/main verification plus explicit manual release, immutable runtime/migration image digests and blocking image scans

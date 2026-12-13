@@ -5,7 +5,8 @@ source_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 repository_root=$(cd -- "$source_root/.." && pwd)
 dotnet_command=${DOTNET_COMMAND:-$repository_root/.dotnet/dotnet}
 if [[ ! -x $dotnet_command ]]; then dotnet_command=dotnet; fi
-results=${1:-$(mktemp -d /tmp/cra-verification.XXXXXX)}
+mkdir -p -- "$source_root/TestResults"
+results=${1:-$(mktemp -d "$source_root/TestResults/run.XXXXXXXX")}
 mkdir -p -- "$results"
 results=$(cd -- "$results" && pwd)
 if find "$results" -name '*.trx' -print -quit | read -r _; then
@@ -13,6 +14,10 @@ if find "$results" -name '*.trx' -print -quit | read -r _; then
     exit 1
 fi
 cd -- "$source_root"
+# Keep parser and test-host scratch on the same quota-managed volume as this checkout.
+export TMPDIR
+TMPDIR=$(mktemp -d "$source_root/TestResults/tmp.XXXXXXXX")
+trap 'rm -rf -- "$TMPDIR"' EXIT
 printf 'Reports: %s\n' "$results"
 python3 -B -m unittest discover -s "$source_root/CRA.RagService/Bridge/tests" -p 'test_*.py'
 "$dotnet_command" restore CRA.RagChatbot.sln --disable-parallel

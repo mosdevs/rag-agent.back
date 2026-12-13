@@ -32,6 +32,47 @@ public sealed class DocumentTextExtractorTests
     }
 
     [Fact]
+    public async Task Validation_reads_seekable_stream_from_its_current_position_and_restores_it()
+    {
+        using var content = new MemoryStream([0xFF, .. "valid text"u8.ToArray()]);
+        content.Position = 1;
+
+        await Extractor().ValidateAsync(content, "test.txt", "text/plain", default).ConfigureAwait(true);
+
+        Assert.Equal(1, content.Position);
+    }
+
+    [Fact]
+    public async Task Validation_reads_docx_from_a_seekable_stream_slice()
+    {
+        using var docx = Docx("document text");
+        using var content = new MemoryStream();
+        await content.WriteAsync(new byte[] { 0xFF, 0xFE }).ConfigureAwait(true);
+        await content.WriteAsync(docx.ToArray()).ConfigureAwait(true);
+        content.Position = 2;
+
+        await Extractor().ValidateAsync(content, "document.docx", DocxMime, default).ConfigureAwait(true);
+
+        Assert.Equal(2, content.Position);
+    }
+
+    [Fact]
+    public async Task Validation_reads_pdf_header_and_tail_from_a_seekable_stream_slice()
+    {
+        var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        builder.AddPage(200, 200).AddText("PDF text", 12, new PdfPoint(20, 100), font);
+        using var content = new MemoryStream();
+        await content.WriteAsync(new byte[] { 0xFF, 0xFE }).ConfigureAwait(true);
+        await content.WriteAsync(builder.Build()).ConfigureAwait(true);
+        content.Position = 2;
+
+        await Extractor().ValidateAsync(content, "document.pdf", "application/pdf", default).ConfigureAwait(true);
+
+        Assert.Equal(2, content.Position);
+    }
+
+    [Fact]
     public async Task Docx_extracts_paragraphs_without_changing_original_letters()
     {
         using var content = Docx("سلام می‌روم", "English");

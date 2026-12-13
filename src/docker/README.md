@@ -4,7 +4,7 @@ Chat uses the [backend-owned Python bridge](../CRA.RagService/Bridge/README.md) 
 
 This Compose model runs Auth, Chat, File, YARP and their infrastructure. RAG owns its graph, prompts, models and indexes; Chat owns authenticated session handling and the process bridge. The unused .NET RAG API is not deployed. Every user must be authorized for the configured shared corpus. Private attachment requests are rejected before message creation; uploaded files can be scanned and extracted but are not indexed by this bridge. [env.example](env.example) lists the non-secret settings consumed by this model.
 
-Requirements: Docker Engine, Compose 2.20+ (for the root file's `include`), OpenSSL, enough memory for ClamAV's signatures and the backend, and network access for image/package downloads, ClamAV signature updates and any explicitly requested SMS/RAG calls. The inherited SDK/runtime are .NET 10 RC2, matching `global.json`. Images have fixed tags and registry manifest digests; this is not a container vulnerability scan.
+Requirements: Docker Engine, Compose 2.20+ (for the root file's `include`), OpenSSL, enough memory for ClamAV's signatures and the backend, and network access for image/package downloads, ClamAV signature updates and any explicitly requested SMS/RAG calls. The repository selects .NET SDK 10.0.405 and the container uses ASP.NET Core runtime 10.0.16. Images have fixed tags and registry manifest digests. This is not a container vulnerability scan.
 
 Run the following from the repository root. The root `docker-compose.yml` includes this model; when using this file directly, add `-f src/docker/compose.yml` to each Compose command.
 

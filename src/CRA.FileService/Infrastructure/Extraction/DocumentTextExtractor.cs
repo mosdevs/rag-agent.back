@@ -33,9 +33,22 @@ public sealed class DocumentTextExtractor(IOptions<DocumentExtractionOptions> op
         var originalPosition = content.CanSeek ? content.Position : (long?)null;
         try
         {
-            var disk = await CopyToDiskAsync(content, timeout.Token).ConfigureAwait(false);
-            await using var diskScope = disk.ConfigureAwait(false);
-            await ValidateContentAsync(disk, mimeType.ToLowerInvariant(), timeout.Token, shallow: true).ConfigureAwait(false);
+            if (content.CanSeek)
+            {
+                var remainingBytes = content.Length - content.Position;
+                if (remainingBytes <= 0)
+                    throw new FileContentException("The file is empty.");
+                if (remainingBytes > MaxFileBytes)
+                    throw new FileContentException("File exceeds the maximum allowed size.");
+                using var slice = new ReadOnlyStreamSlice(content, content.Position, remainingBytes);
+                await ValidateContentAsync(slice, mimeType.ToLowerInvariant(), timeout.Token, shallow: true).ConfigureAwait(false);
+            }
+            else
+            {
+                var disk = await CopyToDiskAsync(content, timeout.Token).ConfigureAwait(false);
+                await using var diskScope = disk.ConfigureAwait(false);
+                await ValidateContentAsync(disk, mimeType.ToLowerInvariant(), timeout.Token, shallow: true).ConfigureAwait(false);
+            }
         }
         catch (Exception exception) when (exception is InvalidDataException or XmlException or DecoderFallbackException)
         {
@@ -105,7 +118,7 @@ public sealed class DocumentTextExtractor(IOptions<DocumentExtractionOptions> op
         catch { await disk.DisposeAsync().ConfigureAwait(false); throw; }
     }
 
-    private async Task ValidateContentAsync(FileStream disk, string mimeType, CancellationToken cancellationToken, bool shallow = false)
+    private async Task ValidateContentAsync(Stream disk, string mimeType, CancellationToken cancellationToken, bool shallow = false)
     {
         disk.Position = 0;
         switch (mimeType)
@@ -280,5 +293,77 @@ public sealed class DocumentTextExtractor(IOptions<DocumentExtractionOptions> op
         public override void Flush() => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class ReadOnlyStreamSlice(Stream inner, long origin, long length) : Stream
+    {
+        public override bool CanRead => inner.CanRead;
+        public override bool CanSeek => inner.CanSeek;
+        public override bool CanWrite => false;
+        public override long Length => length;
+        public override long Position
+        {
+            get => inner.Position - origin;
+            set
+            {
+                if (value < 0 || value > length) throw new ArgumentOutOfRangeException(nameof(value));
+                inner.Position = origin + value;
+            }
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            ArgumentNullException.ThrowIfNull(buffer);
+            ArgumentOutOfRangeException.ThrowIfNegative(offset);
+            ArgumentOutOfRangeException.ThrowIfNegative(count);
+            if (offset > buffer.Length - count) throw new ArgumentException("Offset and count exceed the buffer bounds.");
+            var remaining = length - Position;
+            return remaining <= 0 ? 0 : inner.Read(buffer, offset, (int)Math.Min(count, remaining));
+        }
+
+        public override int Read(Span<byte> buffer)
+        {
+            var remaining = length - Position;
+            return remaining <= 0 ? 0 : inner.Read(buffer[..(int)Math.Min(buffer.Length, remaining)]);
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var remaining = length - Position;
+            return remaining <= 0 ? ValueTask.FromResult(0) : inner.ReadAsync(buffer[..(int)Math.Min(buffer.Length, remaining)], cancellationToken);
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(buffer);
+            ArgumentOutOfRangeException.ThrowIfNegative(offset);
+            ArgumentOutOfRangeException.ThrowIfNegative(count);
+            if (offset > buffer.Length - count) throw new ArgumentException("Offset and count exceed the buffer bounds.");
+            var remaining = length - Position;
+            return remaining <= 0 ? Task.FromResult(0) : inner.ReadAsync(buffer, offset, (int)Math.Min(count, remaining), cancellationToken);
+        }
+
+        public override long Seek(long offset, SeekOrigin seekOrigin)
+        {
+            var target = seekOrigin switch
+            {
+                SeekOrigin.Begin => offset,
+                SeekOrigin.Current => checked(Position + offset),
+                SeekOrigin.End => checked(length + offset),
+                _ => throw new ArgumentOutOfRangeException(nameof(seekOrigin))
+            };
+            Position = target;
+            return target;
+        }
+
+        public override void Flush() { }
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            // The caller owns the underlying upload stream.
+            base.Dispose(disposing);
+        }
     }
 }

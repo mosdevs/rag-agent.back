@@ -97,7 +97,9 @@ public sealed class OtpProvider(AuthDbContext db, SmsIrClient smsClient, IPhoneH
         var valid = CryptographicOperations.FixedTimeEquals(actual, expected);
         if (valid)
         {
-            challenge.Consumed = true;
+            // The challenge has no remaining purpose after a successful single-use verification.
+            // Remove its code hash promptly instead of retaining it until another send replaces it.
+            db.OtpChallenges.Remove(challenge);
         }
 
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
