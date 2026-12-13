@@ -1,0 +1,22 @@
+# Local VS only. The first Compose file lives in src/docker/.
+services:
+  postgres:
+    ports: ["127.0.0.1:55432:5432"]
+    volumes:
+      - ../.docker/windows-vs/bootstrap/init.sh:/docker-entrypoint-initdb.d/10-services.sh:ro
+  mongodb:
+    ports: ["127.0.0.1:27018:27017"]
+    volumes:
+      - ../.docker/windows-vs/bootstrap/entrypoint.sh:/bootstrap/entrypoint.sh:ro
+  mongo-init:
+    volumes:
+      - ../.docker/windows-vs/bootstrap/init-replica.js:/bootstrap/init-replica.js:ro
+  rabbitmq:
+    ports: ["127.0.0.1:5672:5672"]
+  clamav:
+    ports: ["127.0.0.1:13310:3310"]
+    volumes:
+      - ../.docker/windows-vs/bootstrap/clamd.conf:/etc/clamav/clamd.conf:ro
+networks:
+  backend:
+    internal: false
