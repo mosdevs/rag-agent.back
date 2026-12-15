@@ -1,6 +1,8 @@
 # Local gateway and service stack
 
-Chat uses the [backend-owned Python bridge](../CRA.RagService/Bridge/README.md) to run the unchanged RAG graph against its existing shared corpus. Set `RAG_PROJECT_DIRECTORY` to the checkout with built indexes and `RAG_RUNTIME_DIRECTORY` to a compatible complete Python runtime containing `bin/python`, its standard library and locked packages. Both mount read-only at `/opt/rag` and `/opt/rag-runtime`. The stock .NET image contains no Python runtime; provision a relocatable runtime for its OS/architecture before starting Chat. Supply model environment through a protected Compose override or the existing RAG `.env` file on the read-only project mount. No RAG HTTP origin is required and Gateway has no RAG cluster.
+Chat uses the [Python bridge](../CRA.RagService/Bridge/README.md) to run the RAG graph against the shared corpus. Compose mounts the sibling `../rag` checkout at `/opt/rag` and the backend's `src/.docker/rag-runtime` at `/opt/rag-runtime`, both read-only. On a compatible Linux host with `uv`, run `sh src/docker/prepare-rag-runtime.sh` from the backend root for the complete interpreter and locked packages. You can override either location with an absolute `RAG_PROJECT_DIRECTORY` or `RAG_RUNTIME_DIRECTORY`. Supply model settings through a protected Compose override or the RAG `.env` file. The non-root Chat process needs read access to those settings and both indexes. Check the [bridge prerequisites](../CRA.RagService/Bridge/README.md) before starting Chat.
+
+The default frontend origin is `http://localhost:3000`. Use `NEXT_PUBLIC_API_BASE_URL=https://localhost:8443` when starting or building the sibling Next.js app. Trust the development gateway certificate in the browser for HTTPS and WebSocket access.
 
 This Compose model runs Auth, Chat, File, YARP and their infrastructure. RAG owns its graph, prompts, models and indexes; Chat owns authenticated session handling and the process bridge. The unused .NET RAG API is not deployed. Every user must be authorized for the configured shared corpus. Private attachment requests are rejected before message creation; uploaded files can be scanned and extracted but are not indexed by this bridge. [env.example](env.example) lists the non-secret settings consumed by this model.
 
@@ -9,7 +11,8 @@ Requirements: Docker Engine, Compose 2.20+ (for the root file's `include`), Open
 Run the following from the repository root. The root `docker-compose.yml` includes this model; when using this file directly, add `-f src/docker/compose.yml` to each Compose command.
 
 ```sh
-cp src/docker/env.example .env
+test -e .env || cp src/docker/env.example .env
+# First installation only. Keep existing keys on a restart.
 sh src/docker/prepare-local-secrets.sh
 docker compose config --quiet
 docker compose build

@@ -12,8 +12,8 @@ namespace CRA.ChatService.Infrastructure.Rag;
 
 public sealed class PythonRagOptions
 {
-    public string PythonExecutable { get; set; } = "/usr/bin/python3";
-    public string RagRoot { get; set; } = "/home/mos/Desktop/rag";
+    public string PythonExecutable { get; set; } = "/opt/rag-runtime/bin/python";
+    public string RagRoot { get; set; } = "/opt/rag";
     public string BridgePath { get; set; } = Path.Combine(AppContext.BaseDirectory, "RagBridge", "rag_bridge.py");
 
     public static bool IsValid(PythonRagOptions options)

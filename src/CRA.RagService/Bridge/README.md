@@ -4,12 +4,12 @@ Chat calls the existing Python graph as a library through rag_bridge.py. The RAG
 
 Only the existing shared corpus is supported. Every user of this deployment must be authorized for that corpus. Private upload attachments are rejected before a user message or generation is created. File HTTP ingestion stays disabled; uploaded files can be scanned/extracted but cannot become searchable through this bridge.
 
-Configure Chat using environment variables:
+Compose supplies the container paths automatically. For a native Linux run, execute these commands from the backend root before starting Chat.
 
 ~~~sh
 export Chat__Rag__Mode=Python
-export Chat__Rag__Python__PythonExecutable=/absolute/rag-runtime/bin/python
-export Chat__Rag__Python__RagRoot=/home/mos/Desktop/rag
+export Chat__Rag__Python__PythonExecutable="$PWD/src/.docker/rag-runtime/bin/python"
+export Chat__Rag__Python__RagRoot="$(cd ../rag && pwd)"
 ~~~
 
 The published Chat application includes RagBridge/rag_bridge.py. Override Chat__Rag__Python__BridgePath only with an absolute path to the backend bridge. The interpreter needs the dependencies in requirements.in; requirements.lock records the resolved runtime. The checkout needs its existing hierarchical/property graph indexes and model environment. Provision those externally using the RAG project's instructions. Building indexes and asking questions calls the configured providers; prerequisite checks do not.
@@ -17,7 +17,7 @@ The published Chat application includes RagBridge/rag_bridge.py. Override Chat__
 Run the prerequisite check from the backend repository root:
 
 ~~~sh
-/absolute/rag-runtime/bin/python -B -u src/CRA.RagService/Bridge/rag_bridge.py --rag-root /home/mos/Desktop/rag --check
+src/.docker/rag-runtime/bin/python -B -u src/CRA.RagService/Bridge/rag_bridge.py --rag-root "$(cd ../rag && pwd)" --check
 ~~~
 
 Exit zero and {"ready":true} establish dependency/config imports and readable index prerequisites. This check avoids loading full indexes and does not establish index integrity, model accessibility or retrieval quality. Actual turns load both existing retrievers. A sanitized error with nonzero exit means Chat remains unready. Gateway probes Chat rather than requiring nonexistent Python HTTP endpoints.

@@ -192,7 +192,7 @@ services:
     environment:
       <<: *jwt
       AllowedHosts: localhost;chat-service
-      Chat__AllowedOrigins__0: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      Chat__AllowedOrigins__0: ${FRONTEND_ORIGIN:-http://localhost:3000}
       Chat__Rag__Mode: Python
       Chat__Rag__Python__PythonExecutable: /opt/rag-runtime/bin/python
       Chat__Rag__Python__RagRoot: /opt/rag
@@ -202,12 +202,12 @@ services:
     secrets: [auth_public_key, chat_db_password, chat_mongo_password, rabbitmq_password]
     volumes:
       - type: bind
-        source: ${RAG_PROJECT_DIRECTORY:-/home/mos/Desktop/rag}
+        source: ${RAG_PROJECT_DIRECTORY:-../../../rag}
         target: /opt/rag
         read_only: true
         bind: {create_host_path: false}
       - type: bind
-        source: ${RAG_RUNTIME_DIRECTORY:-/home/mos/Desktop/rag-runtime}
+        source: ${RAG_RUNTIME_DIRECTORY:-../.docker/rag-runtime}
         target: /opt/rag-runtime
         read_only: true
         bind: {create_host_path: false}
@@ -227,7 +227,7 @@ services:
     environment:
       <<: *jwt
       AllowedHosts: localhost;file-service
-      File__AllowedOrigins__0: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      File__AllowedOrigins__0: ${FRONTEND_ORIGIN:-http://localhost:3000}
       File__Rag__Enabled: "false"
       ClamAv__Endpoint: tcp://clamav:3310
       Api__TrustedProxies__0: ${GATEWAY_INTERNAL_IP:-172.30.80.10}
@@ -255,7 +255,7 @@ services:
       AllowedHosts: localhost;gateway
       ASPNETCORE_HTTPS_PORTS: "8443"
       Kestrel__Certificates__Default__Path: /run/secrets/gateway_tls
-      Gateway__AllowedOrigins__0: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      Gateway__AllowedOrigins__0: ${FRONTEND_ORIGIN:-http://localhost:3000}
     ports: [127.0.0.1:8443:8443]
     secrets: [auth_public_key, gateway_tls_password, {source: gateway_tls, target: gateway_tls}]
     networks:
