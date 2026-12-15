@@ -29,18 +29,33 @@ public sealed partial class SendMessageCommandHandler(ISessionRepository session
             return Result.Fail<MessageResponse>(Errors.BadRequest("The configured RAG corpus does not support private attachments."));
         if (request.Content.Length > rag.MaxQuestionLength)
             return Result.Fail<MessageResponse>(Errors.BadRequest("The question exceeds the configured RAG input limit."));
+        var timeout = rag.GenerationTimeout;
         var now = timeProvider.GetUtcNow();
         if (!await sessions.TryAcquireGenerationAsync(request.SessionId, request.UserId, request.RequestId, now,
-                now.AddMinutes(3), cancellationToken).ConfigureAwait(false))
+                now.Add(timeout).AddMinutes(1), cancellationToken).ConfigureAwait(false))
             return Result.Fail<MessageResponse>(Errors.Conflict("This request was already submitted or another response is in progress."));
 
         var status = "failed";
         MessageResponse? committedAssistant = null;
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2), timeProvider);
+        using var deadline = new CancellationTokenSource(timeout, timeProvider);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
         var ct = linked.Token;
+        var userSaved = false;
         try
         {
+            IReadOnlyList<RagAttachment> attachments = [];
+            if (request.AttachedFileIds.Count > 0)
+            {
+                try
+                {
+                    attachments = await rag.ResolveAttachmentsAsync(request.AttachedFileIds, ct).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (!cancellationToken.IsCancellationRequested &&
+                    exception is HttpRequestException or IOException or InvalidDataException or OperationCanceledException)
+                {
+                    return Result.Fail<MessageResponse>(new Error("Attachment unavailable.").WithMetadata("ErrorCode", "ATTACHMENT_UNAVAILABLE"));
+                }
+            }
             IReadOnlyList<RagMessage> history = [];
             RagPending? pending = null;
             if (rag.UsesConversationState)
@@ -50,7 +65,8 @@ public sealed partial class SendMessageCommandHandler(ISessionRepository session
                 var previous = await messages.ListOwnedAsync(request.SessionId, request.UserId,
                     Math.Max(0, session.MessageCount - 20), 20, ct).ConfigureAwait(false);
                 var lastAssistant = await messages.FindLastAssistantOwnedAsync(request.SessionId, request.UserId, ct).ConfigureAwait(false);
-                pending = ReadPending(lastAssistant?.MetadataJson);
+                // Attaching a document starts a new, private retrieval scope for this question.
+                if (attachments.Count == 0) pending = ReadPending(lastAssistant?.MetadataJson);
                 var selected = new List<RagMessage>();
                 var length = 0;
                 foreach (var message in previous.Reverse())
@@ -68,6 +84,7 @@ public sealed partial class SendMessageCommandHandler(ISessionRepository session
             var user = await messages.AppendAsync(request.SessionId, request.UserId, request.RequestId,
                 new MessageDraft("user", request.Content, 0, metadata), timeProvider.GetUtcNow(), ct).ConfigureAwait(false);
             if (user is null) return Result.Fail<MessageResponse>(Errors.NotFound("Session"));
+            userSaved = true;
             await hub.CompleteAsync(request.SessionId, MessageResponse.FromMessage(user), ct).ConfigureAwait(false);
             await hub.TokenAsync(request.SessionId, string.Empty, ct).ConfigureAwait(false);
 
@@ -75,6 +92,7 @@ public sealed partial class SendMessageCommandHandler(ISessionRepository session
             var ragRequest = new RagRequest(request.UserId, request.SessionId, request.Content, request.AttachedFileIds)
             {
                 Messages = history,
+                Attachments = attachments,
                 Pending = pending
             };
             await foreach (var token in rag.StreamAsync(ragRequest, ct).WithCancellation(ct).ConfigureAwait(false))
@@ -107,19 +125,22 @@ public sealed partial class SendMessageCommandHandler(ISessionRepository session
             if (committedAssistant is null) status = "cancelled";
             throw;
         }
-        catch (Exception exception) when (exception is HttpRequestException or InvalidDataException or OperationCanceledException or IOException)
+        catch (Exception exception) when (exception is HttpRequestException or InvalidDataException or OperationCanceledException or IOException or TimeoutException)
         {
+            var timedOut = deadline.IsCancellationRequested || exception is TimeoutException;
             if (logger.IsEnabled(LogLevel.Warning))
             {
                 var failureType = exception.GetType().Name;
-                LogGenerationFailure(logger, failureType);
+                LogGenerationFailure(logger, failureType, timedOut, timeout.TotalSeconds);
             }
             // A delivery failure cannot undo a committed assistant; reconnects read that message from storage.
             if (committedAssistant is not null) return Result.Ok(committedAssistant);
+            if (!userSaved) return Result.Fail<MessageResponse>(Errors.Internal("The request could not be started."));
             using var notify = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             try
             {
-                await hub.ErrorAsync(request.SessionId, "The response could not be completed. Your message was saved.", notify.Token).ConfigureAwait(false);
+                var reason = timedOut ? "RAG_TIMEOUT" : "The response could not be completed. Your message was saved.";
+                await hub.ErrorAsync(request.SessionId, reason, notify.Token).ConfigureAwait(false);
             }
             catch (Exception deliveryFailure) when (deliveryFailure is IOException or OperationCanceledException)
             {
@@ -165,8 +186,8 @@ public sealed partial class SendMessageCommandHandler(ISessionRepository session
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Chat generation failed with {FailureType}.")]
-    private static partial void LogGenerationFailure(ILogger logger, string failureType);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Chat generation failed with {FailureType}. Timed out: {TimedOut}. Budget: {TimeoutSeconds}s.")]
+    private static partial void LogGenerationFailure(ILogger logger, string failureType, bool timedOut, double timeoutSeconds);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Chat error notification failed with {FailureType}.")]
     private static partial void LogNotificationFailure(ILogger logger, string failureType);

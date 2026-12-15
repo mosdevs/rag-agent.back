@@ -46,18 +46,27 @@ public interface IChatHubContext
 }
 
 public sealed record RagMessage(string Role, string Content);
+public sealed record RagAttachment(Guid Id, string Name, string Text)
+{
+    public const int MaxTotalCharacters = 4_000_000;
+}
 public sealed record RagClarification(string Question, string Answer);
 public sealed record RagPending(string UserQuery, IReadOnlyList<RagClarification> ClarificationHistory, string ClarificationQuestion);
 
 public sealed record RagRequest(Guid UserId, Guid SessionId, string Question, IReadOnlyList<Guid> AttachedFileIds)
 {
     public IReadOnlyList<RagMessage> Messages { get; init; } = [];
+    public IReadOnlyList<RagAttachment> Attachments { get; init; } = [];
     public RagPending? Pending { get; init; }
 }
 
 public interface IRagClient
 {
     bool SupportsAttachments => true;
+    TimeSpan GenerationTimeout => TimeSpan.FromMinutes(2);
+    // Remote providers authorize IDs themselves. The local bridge needs vetted text before commit.
+    Task<IReadOnlyList<RagAttachment>> ResolveAttachmentsAsync(IReadOnlyList<Guid> ids, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<RagAttachment>>([]);
     bool UsesConversationState => false;
     int MaxQuestionLength => Message.MaxContentLength;
     RagPending? CompletionPending => null;

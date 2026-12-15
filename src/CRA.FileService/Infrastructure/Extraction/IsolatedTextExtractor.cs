@@ -60,9 +60,10 @@ public sealed class IsolatedTextExtractor(IOptions<DocumentExtractionOptions> op
         start.ArgumentList.Add(mimeType);
         start.ArgumentList.Add(Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(_options)));
         // The parser process needs no service/database credentials. Limit managed heap in addition to working set monitoring.
-        var dotnetRoot = Environment.GetEnvironmentVariable("DOTNET_ROOT");
         start.Environment.Clear();
-        if (!string.IsNullOrEmpty(dotnetRoot)) start.Environment["DOTNET_ROOT"] = dotnetRoot;
+        // On Windows the fallback temp directory can be the non-writable Windows directory.
+        foreach (var name in new[] { "DOTNET_ROOT", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR" })
+            if (Environment.GetEnvironmentVariable(name) is { Length: > 0 } value) start.Environment[name] = value;
         start.Environment["DOTNET_GCHeapHardLimit"] = (_options.MaxWorkerMemoryBytes / 2).ToString("X", CultureInfo.InvariantCulture);
         start.Environment["DOTNET_DbgEnableMiniDump"] = "0";
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Unable to start document extraction.");
@@ -89,6 +90,10 @@ public sealed class IsolatedTextExtractor(IOptions<DocumentExtractionOptions> op
             }
             var text = await output.ConfigureAwait(false);
             await errors.ConfigureAwait(false);
+            if (process.ExitCode == FileExtractionProcess.StorageFailure)
+                throw new IOException("The extraction worker could not access its temporary storage.");
+            if (process.ExitCode == FileExtractionProcess.TimeoutFailure)
+                throw new TimeoutException("The extraction worker exceeded its deadline.");
             if (process.ExitCode != 0 || string.IsNullOrWhiteSpace(text))
                 throw new FileContentException("The document could not be safely extracted.");
             return new ExtractedText(text, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant());

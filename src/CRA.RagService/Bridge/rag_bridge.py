@@ -1,4 +1,4 @@
-"""Run the unchanged RAG library through a bounded, one-turn JSON pipe."""
+"""Run one shared-index or private-document RAG turn through a bounded JSON pipe."""
 
 import argparse
 from contextlib import redirect_stderr, redirect_stdout
@@ -13,6 +13,8 @@ import uuid
 
 
 MAXIMUM_REQUEST_BYTES = 262_144
+MAXIMUM_ATTACHMENT_UNITS = 4_000_000
+MAXIMUM_PIPE_BYTES = MAXIMUM_REQUEST_BYTES + 6 * MAXIMUM_ATTACHMENT_UNITS + 40_000
 MAXIMUM_QUESTION_UNITS = 4_000
 MAXIMUM_OUTPUT_UNITS = 32_000
 MAXIMUM_PENDING_UNITS = 6_000
@@ -89,16 +91,41 @@ def validate_pending(value):
     return value
 
 
+def validate_attachments(files):
+    if not isinstance(files, list) or not 1 <= len(files) <= 20:
+        raise InvalidRequest()
+    remaining = MAXIMUM_ATTACHMENT_UNITS
+    seen = set()
+    for file in files:
+        if not isinstance(file, dict) or set(file) != {"id", "name", "text"}:
+            raise InvalidRequest()
+        identifier = bounded_text(file["id"], 36)
+        try:
+            parsed = uuid.UUID(identifier)
+        except ValueError as error:
+            raise InvalidRequest() from error
+        if str(parsed) != identifier or not parsed.int or identifier in seen:
+            raise InvalidRequest()
+        seen.add(identifier)
+        name = bounded_text(file["name"], 255)
+        if any(ch in "/\\" or ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in name):
+            raise InvalidRequest()
+        remaining -= utf16_length(bounded_text(file["text"], remaining))
+    return files
+
+
 def read_request(source):
-    raw = source.read(MAXIMUM_REQUEST_BYTES + 1)
-    if len(raw) > MAXIMUM_REQUEST_BYTES:
+    raw = source.read(MAXIMUM_PIPE_BYTES + 1)
+    if len(raw) > MAXIMUM_PIPE_BYTES:
         raise InvalidRequest()
     try:
         request = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object,
                              parse_constant=reject_constant)
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
         raise InvalidRequest() from error
-    if not isinstance(request, dict) or set(request) - {"question", "messages", "pending"}:
+    if not isinstance(request, dict) or set(request) - {"question", "messages", "pending", "attachments"}:
+        raise InvalidRequest()
+    if "attachments" not in request and len(raw) > MAXIMUM_REQUEST_BYTES:
         raise InvalidRequest()
     bounded_text(request.get("question"), MAXIMUM_QUESTION_UNITS)
     messages = request.get("messages", [])
@@ -121,20 +148,33 @@ def read_request(source):
         }])
         if utf16_length(json.dumps(updated, ensure_ascii=False, separators=(",", ":"))) > MAXIMUM_PENDING_UNITS:
             raise InvalidRequest()
-    return {"question": request["question"], "messages": messages, "pending": pending}
+    result = {"question": request["question"], "messages": messages, "pending": pending}
+    if "attachments" in request:
+        if pending is not None or len(json.dumps(result, ensure_ascii=False).encode()) > MAXIMUM_REQUEST_BYTES:
+            raise InvalidRequest()
+        result["attachments"] = validate_attachments(request["attachments"])
+    return result
 
 
-def load_runtime(root, load_indexes=True):
+def load_runtime(root, load_indexes=True, private=False, progress=None):
     directory = Path(root).resolve(strict=True)
     if not directory.is_dir():
         raise OSError()
     for relative in RUNTIME_FILES:
+        if private and relative.startswith("storage/"):
+            continue
         if not (directory / relative).is_file():
             raise OSError()
         with (directory / relative).open("rb") as source:
             source.read(1)
     os.chdir(directory)
     sys.path.insert(0, str(directory))
+    if progress:
+        progress("imports")
+    if private:
+        # This process serves exactly one turn. Override dotenv before importing any clients.
+        os.environ.update(LANGSMITH_TRACING="false", LANGCHAIN_TRACING_V2="false",
+                          LANGCHAIN_TRACING="false", LANGSMITH_API_KEY="", LANGCHAIN_API_KEY="")
     main_module = importlib.import_module("main")
     graph_module = importlib.import_module("graph")
     config_module = importlib.import_module("config")
@@ -143,7 +183,12 @@ def load_runtime(root, load_indexes=True):
         raise OSError()
     if graph_module.MAX_CLARIFICATION_ROUNDS != MAXIMUM_CLARIFICATION_ROUNDS:
         raise OSError()
-    if load_indexes:
+    if private:
+        if not callable(getattr(graph_module, "retrieve_attachments", None)):
+            raise OSError()
+    elif load_indexes:
+        if progress:
+            progress("indexes")
         main_module.load_retrievers()
     return graph_module, message_module
 
@@ -237,7 +282,7 @@ def token_parts(text):
         yield "".join(piece)
 
 
-def execute_turn(request, runtime, emit):
+def execute_turn(request, runtime, emit, progress=None):
     graph_module, message_module = runtime
     pending = request["pending"]
     history = [] if pending is None else pending["clarificationHistory"] + [{
@@ -253,6 +298,16 @@ def execute_turn(request, runtime, emit):
         "clarification_history": history, "clarification_rounds": len(history),
         "clarification_answer": request["question"] if pending else "",
     }
+    if request.get("attachments"):
+        if progress:
+            progress("attachments")
+        inputs["attachment_results"] = graph_module.retrieve_attachments(query, request["attachments"])
+        if not inputs["attachment_results"]:
+            raise InvalidOutput()
+        if progress:
+            progress("generation")
+    elif progress:
+        progress("analysis")
     config = {"configurable": {"thread_id": str(uuid.uuid4())}}
     output = []
     total = 0
@@ -271,7 +326,21 @@ def execute_turn(request, runtime, emit):
         for part in token_parts(text):
             emit({"token": part})
 
-    for chunk in graph_module.graph.stream(inputs, config, stream_mode="messages", version="v2"):
+    completed_retrievers = set()
+    modes = ["messages", "updates"] if progress else "messages"
+    for chunk in graph_module.graph.stream(inputs, config, stream_mode=modes, version="v2"):
+        if progress and isinstance(chunk, dict) and chunk.get("type") == "updates":
+            for node, update in chunk["data"].items():
+                if node == graph_module.QUERY_ANALYZER:
+                    clarify = update.get("needs_clarification") and len(history) < MAXIMUM_CLARIFICATION_ROUNDS
+                    progress("clarification" if clarify else "brief")
+                elif node == "brief_generator":
+                    progress("retrieval")
+                elif node in ("hierarchical_retriever", "knowledge_graph_retriever"):
+                    completed_retrievers.add(node)
+                    if len(completed_retrievers) == 2:
+                        progress("generation")
+            continue
         if not isinstance(chunk, dict) or chunk.get("type") != "messages":
             continue
         message, metadata = chunk["data"]
@@ -279,6 +348,8 @@ def execute_turn(request, runtime, emit):
             continue
         text = graph_module.message_text(message)
         if text:
+            if progress and not output:
+                progress("streaming")
             send_token(text)
 
     snapshot = graph_module.graph.get_state(config)
@@ -310,6 +381,25 @@ def execute_turn(request, runtime, emit):
 def write_event(output, value):
     output.write(json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n")
     output.flush()
+
+
+def failure_code(error):
+    """Allow only fixed classifications across the pipe, never exception messages."""
+    codes = {
+        "APITimeoutError": "RAG_TIMEOUT", "ReadTimeout": "RAG_TIMEOUT", "ConnectTimeout": "RAG_TIMEOUT",
+        "AuthenticationError": "PROVIDER_AUTH", "PermissionDeniedError": "PROVIDER_AUTH",
+        "RateLimitError": "PROVIDER_LIMIT", "APIConnectionError": "PROVIDER_CONNECTION",
+        "BadRequestError": "PROVIDER_REQUEST", "NotFoundError": "PROVIDER_REQUEST",
+    }
+    for _ in range(6):
+        if isinstance(error, TimeoutError):
+            return "RAG_TIMEOUT"
+        if type(error).__name__ in codes:
+            return codes[type(error).__name__]
+        error = error.__cause__ or error.__context__
+        if not error:
+            break
+    return "RAG_FAILED"
 
 
 def main(arguments=None):
@@ -345,9 +435,13 @@ def main(arguments=None):
         emit({"error": "RAG_INVALID_REQUEST"})
         return 1
     logging.disable(logging.CRITICAL)
+    progress = None
+    if not options.check and os.getenv("CRA_RAG_PROGRESS") == "1":
+        progress = lambda stage: emit({"stage": stage})
     with open(os.devnull, "w", encoding="utf-8") as discard, redirect_stdout(discard), redirect_stderr(discard):
         try:
-            runtime = load_runtime(options.rag_root, load_indexes=not options.check)
+            runtime = load_runtime(options.rag_root, load_indexes=not options.check,
+                                   private=bool(request and request.get("attachments")), progress=progress)
         except (Exception, SystemExit):
             emit({"error": "RAG_UNAVAILABLE"})
             return 1
@@ -355,11 +449,11 @@ def main(arguments=None):
             emit({"ready": True})
             return 0
         try:
-            execute_turn(request, runtime, emit)
+            execute_turn(request, runtime, emit, progress)
         except BrokenPipeError:
             return 1
-        except (Exception, SystemExit):
-            emit({"error": "RAG_FAILED"})
+        except (Exception, SystemExit) as error:
+            emit({"error": failure_code(error)})
             return 1
     return 0
 

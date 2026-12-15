@@ -25,15 +25,22 @@ builder.Services.AddSignalR(options =>
 {
     options.EnableDetailedErrors = false;
     options.MaximumReceiveMessageSize = 64 * 1024;
-    options.MaximumParallelInvocationsPerClient = 1;
+    // A long-running SendMessage must leave room for JoinSession, LeaveSession and typing.
+    // MongoDB still enforces the generation lease across connections.
+    options.MaximumParallelInvocationsPerClient = 3;
 });
 builder.Services.AddScoped<IChatHubContext, SignalRChatHubContext>();
 var ragMode = builder.Configuration["Chat:Rag:Mode"] ?? "Python";
 if (ragMode == "Python")
 {
     builder.Services.AddOptions<PythonRagOptions>().Bind(builder.Configuration.GetSection("Chat:Rag:Python"))
-        .Validate(PythonRagOptions.IsValid, "Configure absolute Python executable, RAG root and bridge paths.").ValidateOnStart();
+        .Validate(PythonRagOptions.IsValid, "Configure absolute Python paths, a trusted File origin and a 30–300 second generation timeout.").ValidateOnStart();
     builder.Services.AddSingleton<PythonRagProcessLimiter>();
+    builder.Services.AddHttpClient<FileAttachmentReader>((services, client) =>
+    {
+        client.BaseAddress = new Uri(services.GetRequiredService<IOptions<PythonRagOptions>>().Value.FileServiceBaseUrl);
+        client.Timeout = TimeSpan.FromSeconds(20);
+    }).ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
     builder.Services.AddScoped<PythonRagClient>();
     builder.Services.AddScoped<IRagClient>(services => services.GetRequiredService<PythonRagClient>());
     builder.Services.AddSingleton<PythonRagReadiness>();

@@ -3,6 +3,9 @@ using CRA.FileService.Api.Authentication;
 using CRA.FileService.Application.Interfaces;
 using CRA.FileService.Infrastructure.Extraction;
 using Microsoft.Extensions.Options;
+using UglyToad.PdfPig.Core;
+using UglyToad.PdfPig.Fonts.Standard14Fonts;
+using UglyToad.PdfPig.Writer;
 using Xunit;
 
 namespace CRA.FileService.Tests.Contracts;
@@ -17,6 +20,23 @@ public sealed class IsolatedTextExtractorTests
         var extracted = await extractor.ExtractAsync(content, "text/plain", default).ConfigureAwait(true);
         Assert.Equal("سلام می‌روم\n123", extracted.Content);
         Assert.Equal(64, extracted.Sha256.Length);
+    }
+
+    [Fact]
+    public async Task Worker_can_read_parent_staged_pdf_and_docx_files()
+    {
+        var builder = new PdfDocumentBuilder();
+        var font = builder.AddStandard14Font(Standard14Font.Helvetica);
+        builder.AddPage(200, 200).AddText("Private PDF", 12, new PdfPoint(20, 100), font);
+        using var pdf = new MemoryStream(builder.Build());
+        using var docx = DocumentTextExtractorTests.Docx("گزارش خصوصی", "می‌روم");
+        var worker = Worker();
+        var pdfText = await worker.ExtractAsync(pdf, "application/pdf", default).ConfigureAwait(true);
+        var docxText = await worker.ExtractAsync(docx,
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document", default).ConfigureAwait(true);
+        Assert.Equal("Private PDF\n", pdfText.Content);
+        Assert.Equal("گزارش خصوصی\nمی‌روم\n", docxText.Content);
+        Assert.True(pdf.CanRead && docx.CanRead);
     }
 
     [Fact]

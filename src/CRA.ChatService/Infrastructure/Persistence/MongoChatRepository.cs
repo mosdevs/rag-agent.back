@@ -84,7 +84,7 @@ public sealed class MongoChatRepository(ChatMongoStore store) : ISessionReposito
     public async Task<bool> TryAcquireGenerationAsync(Guid sessionId, Guid userId, Guid generationId, DateTimeOffset now,
         DateTimeOffset leaseUntil, CancellationToken cancellationToken)
     {
-        if (generationId == Guid.Empty || leaseUntil <= now || leaseUntil > now.AddMinutes(3))
+        if (generationId == Guid.Empty || leaseUntil <= now || leaseUntil > now.AddMinutes(6))
             throw new ArgumentException("A bounded generation lease and identity are required.");
         try
         {

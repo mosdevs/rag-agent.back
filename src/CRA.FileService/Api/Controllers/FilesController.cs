@@ -104,9 +104,22 @@ public sealed class FilesController(ISender sender) : ControllerBase
     /// <summary>Downloads a scanned owned file as an attachment; quarantined content is unavailable.</summary>
     [HttpGet("{id:guid}/download")]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    public async Task<IActionResult> Download(Guid id, CancellationToken cancellationToken)
+    public Task<IActionResult> Download(Guid id, CancellationToken cancellationToken) =>
+        ReadOwnedFileAsync(new DownloadFileQuery(UserId, id), cancellationToken);
+
+    /// <summary>Returns only the current caller's scanned, extracted text for this chat turn.</summary>
+    [HttpGet("internal/{id:guid}/attachment")]
+    [Produces("text/plain")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public Task<IActionResult> Attachment(Guid id, CancellationToken cancellationToken) =>
+        ReadOwnedFileAsync(new DownloadFileQuery(UserId, id) { ForChat = true }, cancellationToken);
+
+    private async Task<IActionResult> ReadOwnedFileAsync(DownloadFileQuery query, CancellationToken cancellationToken)
     {
-        var result = await sender.Send(new DownloadFileQuery(UserId, id), cancellationToken).ConfigureAwait(false);
+        var result = await sender.Send(query, cancellationToken).ConfigureAwait(false);
         if (result.IsFailed) return FileProblemResults.FromFailure(this, result.Errors);
         Response.Headers["X-Content-Type-Options"] = "nosniff";
         Response.Headers.CacheControl = "no-store";

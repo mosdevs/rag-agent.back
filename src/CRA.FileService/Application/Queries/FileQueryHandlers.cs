@@ -34,8 +34,9 @@ public sealed class DownloadFileQueryHandler(IFileRepository files, IFileStorage
         var file = await files.FindOwnedAsync(request.FileId, request.UserId, cancellationToken).ConfigureAwait(false);
         if (file is null) return Result.Fail<FileDownload>(Errors.NotFound("File"));
         if (!file.CanDownload) return Result.Fail<FileDownload>(Errors.Conflict("The file has not passed processing."));
-        var stream = await storage.OpenReadAsync(file.GridFsId, cancellationToken).ConfigureAwait(false);
-        return Result.Ok(new FileDownload(stream, file.MimeType, file.OriginalName));
+        var blob = request.ForChat ? file.ExtractedTextId : file.GridFsId;
+        var stream = await storage.OpenReadAsync(blob, cancellationToken).ConfigureAwait(false);
+        return Result.Ok(new FileDownload(stream, request.ForChat ? "text/plain; charset=utf-8" : file.MimeType, file.OriginalName));
     }
 }
 

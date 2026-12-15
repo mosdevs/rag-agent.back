@@ -170,7 +170,7 @@ public sealed class DocumentTextExtractorTests
         Assert.True(text.CanRead);
     }
 
-    private static MemoryStream Docx(params string[] paragraphs)
+    internal static MemoryStream Docx(params string[] paragraphs)
     {
         var stream = new MemoryStream();
         using (var document = WordprocessingDocument.Create(stream, WordprocessingDocumentType.Document, true))

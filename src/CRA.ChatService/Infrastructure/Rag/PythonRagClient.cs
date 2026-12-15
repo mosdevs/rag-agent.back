@@ -6,6 +6,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using CRA.ChatService.Application.Interfaces;
 using CRA.ChatService.Domain.Entities;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace CRA.ChatService.Infrastructure.Rag;
@@ -15,11 +16,18 @@ public sealed class PythonRagOptions
     public string PythonExecutable { get; set; } = "/opt/rag-runtime/bin/python";
     public string RagRoot { get; set; } = "/opt/rag";
     public string BridgePath { get; set; } = Path.Combine(AppContext.BaseDirectory, "RagBridge", "rag_bridge.py");
+    public int GenerationTimeoutSeconds { get; set; } = 300;
+    public string FileServiceBaseUrl { get; set; } = "https://localhost:7203/";
 
     public static bool IsValid(PythonRagOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        return !string.IsNullOrWhiteSpace(options.PythonExecutable) && !string.IsNullOrWhiteSpace(options.RagRoot) &&
+        return options.GenerationTimeoutSeconds is >= 30 and <= 300 &&
+            Uri.TryCreate(options.FileServiceBaseUrl, UriKind.Absolute, out var files) &&
+            (files.Scheme == Uri.UriSchemeHttps || files.Scheme == Uri.UriSchemeHttp &&
+                (files.IsLoopback || files is { Host: "file-service", Port: 8080 })) &&
+            files.AbsolutePath == "/" && files.UserInfo.Length == 0 && files.Query.Length == 0 && files.Fragment.Length == 0 &&
+            !string.IsNullOrWhiteSpace(options.PythonExecutable) && !string.IsNullOrWhiteSpace(options.RagRoot) &&
             !string.IsNullOrWhiteSpace(options.BridgePath) && Path.IsPathFullyQualified(options.PythonExecutable) &&
             Path.IsPathFullyQualified(options.RagRoot) && Path.IsPathFullyQualified(options.BridgePath);
     }
@@ -31,7 +39,8 @@ public sealed class PythonRagProcessLimiter : IDisposable
     public void Dispose() => Slots.Dispose();
 }
 
-public sealed class PythonRagClient(IOptions<PythonRagOptions> options, PythonRagProcessLimiter limiter) : IRagClient
+public sealed partial class PythonRagClient(IOptions<PythonRagOptions> options, PythonRagProcessLimiter limiter,
+    FileAttachmentReader? files = null, ILogger<PythonRagClient>? logger = null) : IRagClient
 {
     private static readonly JsonSerializerOptions ProtocolJson = new(JsonSerializerDefaults.Web)
     {
@@ -45,7 +54,10 @@ public sealed class PythonRagClient(IOptions<PythonRagOptions> options, PythonRa
         "OPENAI_API_KEY", "OPENAI_API_BASE", "LANGSMITH_API_KEY", "LANGSMITH_PROJECT",
         "LANGSMITH_ENDPOINT", "LANGSMITH_WORKSPACE_ID", "LANGSMITH_TRACING"
     ];
-    public bool SupportsAttachments => false;
+    public bool SupportsAttachments => files is not null;
+    public TimeSpan GenerationTimeout => TimeSpan.FromSeconds(options.Value.GenerationTimeoutSeconds);
+    public Task<IReadOnlyList<RagAttachment>> ResolveAttachmentsAsync(IReadOnlyList<Guid> ids, CancellationToken cancellationToken) =>
+        files?.ReadAsync(ids, cancellationToken) ?? throw new InvalidDataException("File service unavailable.");
     public bool UsesConversationState => true;
     public int MaxQuestionLength => 4_000;
     public RagPending? CompletionPending { get; private set; }
@@ -57,22 +69,30 @@ public sealed class PythonRagClient(IOptions<PythonRagOptions> options, PythonRa
         CompletionPending = null;
         if (request.UserId == Guid.Empty || request.SessionId == Guid.Empty ||
             !Message.IsValidContent(request.Question) || request.Question.Length > MaxQuestionLength ||
-            request.AttachedFileIds.Count > 0 || request.Messages.Count > 20 ||
+            request.AttachedFileIds.Count > 20 || !request.AttachedFileIds.SequenceEqual(request.Attachments.Select(file => file.Id)) ||
+            request.Attachments.Sum(file => (long)file.Text.Length) > RagAttachment.MaxTotalCharacters || request.Messages.Count > 20 ||
             request.Messages.Any(message => message.Role is not ("user" or "assistant") || !Message.IsValidContent(message.Content)) ||
             request.Messages.Sum(message => (long)message.Content.Length) > Message.MaxContentLength)
             throw new InvalidDataException("The request is unsupported by the configured RAG corpus.");
         ValidatePending(request.Pending);
-        var input = JsonSerializer.Serialize(new { question = request.Question, messages = request.Messages, pending = request.Pending }, ProtocolJson);
-        if (Encoding.UTF8.GetByteCount(input) > 262_144) throw new InvalidDataException("The RAG request exceeds its budget.");
+        var input = new { request.Question, request.Messages, request.Pending };
+        if (JsonSerializer.SerializeToUtf8Bytes(input, ProtocolJson).Length > 262_144)
+            throw new InvalidDataException("The RAG request exceeds its budget.");
         if (!await limiter.Slots.WaitAsync(0, cancellationToken).ConfigureAwait(false))
             throw new IOException("RAG generation capacity is unavailable.");
         try
         {
+            var started = Stopwatch.GetTimestamp();
             using var process = Start(false);
             var errors = DrainErrorsAsync(process.StandardError, cancellationToken);
             try
             {
-                await process.StandardInput.WriteAsync(input.AsMemory(), cancellationToken).ConfigureAwait(false);
+                // Private text travels only through this turn's stdin. Don't duplicate it in a large JSON string.
+                if (request.Attachments.Count == 0)
+                    await JsonSerializer.SerializeAsync(process.StandardInput.BaseStream, input, ProtocolJson, cancellationToken).ConfigureAwait(false);
+                else
+                    await JsonSerializer.SerializeAsync(process.StandardInput.BaseStream,
+                        new { request.Question, request.Messages, request.Pending, request.Attachments }, ProtocolJson, cancellationToken).ConfigureAwait(false);
                 process.StandardInput.Close();
                 var completed = false;
                 RagPending? pending = null;
@@ -84,8 +104,30 @@ public sealed class PythonRagClient(IOptions<PythonRagOptions> options, PythonRa
                     if (++frames > 16_384 || completed) throw new InvalidDataException("The RAG bridge returned invalid completion.");
                     using var document = ParseFrame(line);
                     var frame = document.RootElement;
-                    if (frame.ValueKind != JsonValueKind.Object || frame.TryGetProperty("error", out _))
+                    if (frame.ValueKind != JsonValueKind.Object)
                         throw new InvalidDataException("The RAG bridge could not complete the response.");
+                    if (frame.TryGetProperty("error", out var failure))
+                    {
+                        var code = failure.ValueKind == JsonValueKind.String ? failure.GetString() : null;
+                        if (code == "RAG_TIMEOUT") throw new TimeoutException("The model provider timed out.");
+                        if (logger is not null && code is "RAG_UNAVAILABLE" or "RAG_INVALID_REQUEST" or "RAG_FAILED" or
+                            "PROVIDER_AUTH" or "PROVIDER_LIMIT" or "PROVIDER_CONNECTION" or "PROVIDER_REQUEST")
+                            LogFailure(logger, code);
+                        throw new InvalidDataException("The RAG bridge could not complete the response.");
+                    }
+                    if (frame.TryGetProperty("stage", out var stage))
+                    {
+                        var name = stage.ValueKind == JsonValueKind.String ? stage.GetString() : null;
+                        if (frame.EnumerateObject().Count() != 1 || name is not ("imports" or "indexes" or "analysis" or
+                            "clarification" or "brief" or "retrieval" or "attachments" or "generation" or "streaming"))
+                            throw new InvalidDataException("The RAG bridge returned an unknown stage.");
+                        if (logger is not null && logger.IsEnabled(LogLevel.Information))
+                        {
+                            var elapsed = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                            LogStage(logger, name, elapsed);
+                        }
+                        continue;
+                    }
                     if (frame.TryGetProperty("token", out var token))
                     {
                         if (frame.EnumerateObject().Count() != 1 || token.ValueKind != JsonValueKind.String)
@@ -191,9 +233,16 @@ public sealed class PythonRagClient(IOptions<PythonRagOptions> options, PythonRa
             if (Environment.GetEnvironmentVariable(name) is { } value) start.Environment[name] = value;
         start.Environment["PYTHONUTF8"] = "1";
         start.Environment["PYTHONDONTWRITEBYTECODE"] = "1";
+        if (!check) start.Environment["CRA_RAG_PROGRESS"] = "1";
         try { return Process.Start(start) ?? throw new IOException("The Python RAG process could not be started."); }
         catch (Win32Exception) { throw new IOException("The Python RAG process could not be started."); }
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Python RAG entered {Stage} after {ElapsedMs} ms.")]
+    private static partial void LogStage(ILogger logger, string stage, long elapsedMs);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Python RAG failed with {Reason}.")]
+    private static partial void LogFailure(ILogger logger, string reason);
 
     private static JsonDocument ParseFrame(string value)
     {

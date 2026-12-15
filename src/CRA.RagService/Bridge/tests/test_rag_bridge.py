@@ -79,10 +79,28 @@ class RequestValidationTests(unittest.TestCase):
             with self.subTest(payload=payload), self.assertRaises(bridge.InvalidRequest):
                 bridge.read_request(io.BytesIO(payload))
 
-    def test_unsupported_attachments_and_forged_identity_fields_are_rejected(self):
+    def test_unresolved_files_and_forged_identity_fields_are_rejected(self):
         for field in ("attachedFileIds", "userId", "sessionId"):
             with self.subTest(field=field), self.assertRaises(bridge.InvalidRequest):
                 read_request(question="query", **{field: []})
+
+    def test_request_accepts_only_bounded_valid_unique_extractions(self):
+        file = {"id": "b7cca9db-b2a3-49d4-a3e9-c1248747ba86", "name": "گزارش.pdf", "text": "یادداشت"}
+        self.assertEqual(read_request(question="query", attachments=[file])["attachments"], [file])
+        for files in ([], None, [file, file], [dict(file, name="../path")], [dict(file, name="a\\b")],
+                      [dict(file, text=" ")], [dict(file, text="\0")], [dict(file, userId="x")],
+                      [dict(file, id="invalid")], [dict(file, id="00000000-0000-0000-0000-000000000000")]):
+            with self.subTest(files=files), self.assertRaises(bridge.InvalidRequest):
+                read_request(question="query", attachments=files)
+        with self.assertRaises(bridge.InvalidRequest):
+            read_request(question="query", pending=pending_value(), attachments=[file])
+        with self.assertRaises(bridge.InvalidRequest):
+            bridge.validate_attachments([dict(file, text="😀" * 2_000_001)])
+
+    def test_provider_failures_use_fixed_classifications(self):
+        self.assertEqual(bridge.failure_code(TimeoutError("private")), "RAG_TIMEOUT")
+        self.assertEqual(bridge.failure_code(type("AuthenticationError", (Exception,), {})("private")), "PROVIDER_AUTH")
+        self.assertEqual(bridge.failure_code(ValueError("private")), "RAG_FAILED")
 
     def test_text_is_bounded_using_utf16_units(self):
         self.assertEqual(4_000, bridge.utf16_length(read_request(question="😀" * 2_000)["question"]))

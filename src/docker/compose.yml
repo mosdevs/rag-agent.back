@@ -196,6 +196,7 @@ services:
       Chat__Rag__Mode: Python
       Chat__Rag__Python__PythonExecutable: /opt/rag-runtime/bin/python
       Chat__Rag__Python__RagRoot: /opt/rag
+      Chat__Rag__Python__FileServiceBaseUrl: http://file-service:8080/
       Api__TrustedProxies__0: ${GATEWAY_INTERNAL_IP:-172.30.80.10}
       RabbitMq__Host: rabbitmq
       RabbitMq__Username: cra

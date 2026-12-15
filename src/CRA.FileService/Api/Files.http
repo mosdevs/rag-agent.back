@@ -26,6 +26,10 @@ Authorization: Bearer {{token}}
 GET {{baseUrl}}/api/files/{{fileId}}/download
 Authorization: Bearer {{token}}
 
+### Chat to File only, using a delegated user token against the private File origin
+GET {{baseUrl}}/api/files/internal/{{fileId}}/attachment
+Authorization: Bearer {{token}}
+
 ### Asynchronous deletion
 DELETE {{baseUrl}}/api/files/{{fileId}}
 Authorization: Bearer {{token}}

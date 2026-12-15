@@ -52,6 +52,38 @@ public sealed class FileEndpointTests(FileFixture fixture)
     }
 
     [Fact]
+    public async Task Chat_attachment_uses_validated_owner_and_only_releases_scanned_extraction()
+    {
+        var factory = new FileApiFactory(fixture);
+        await using var lifetime = factory.ConfigureAwait(true);
+        var owner = Guid.NewGuid();
+        using var client = Client(factory, owner);
+        using var body = Upload("\uFEFFمتن خصوصی");
+        using var uploaded = await client.PostAsync("/api/files/upload", body).ConfigureAwait(true);
+        var file = (await uploaded.Content.ReadFromJsonAsync<FileResponse>().ConfigureAwait(true))!;
+        var path = $"/api/files/internal/{file.Id}/attachment";
+        using var anonymous = factory.CreateHttpsClient();
+        using var denied = await anonymous.GetAsync(path).ConfigureAwait(true);
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        using var pending = await client.GetAsync(path).ConfigureAwait(true);
+        Assert.Equal(HttpStatusCode.Conflict, pending.StatusCode);
+        using (var scope = factory.Services.CreateScope())
+            Assert.True((await scope.ServiceProvider.GetRequiredService<ISender>().Send(new ProcessFileCommand(owner, file.Id)).ConfigureAwait(true)).IsSuccess);
+        using var foreign = Client(factory, Guid.NewGuid());
+        using var forbidden = await foreign.GetAsync($"{path}?userId={owner}").ConfigureAwait(true);
+        Assert.Equal(HttpStatusCode.NotFound, forbidden.StatusCode);
+        using var text = await client.GetAsync(path).ConfigureAwait(true);
+        Assert.Equal(HttpStatusCode.OK, text.StatusCode);
+        Assert.True(text.Headers.CacheControl?.NoStore);
+        Assert.Equal(file.OriginalName, text.Content.Headers.ContentDisposition?.FileNameStar);
+        Assert.Equal("متن خصوصی", await text.Content.ReadAsStringAsync().ConfigureAwait(true));
+        using var deleted = await client.DeleteAsync($"/api/files/{file.Id}").ConfigureAwait(true);
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        using var missing = await client.GetAsync(path).ConfigureAwait(true);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
+    [Fact]
     public async Task Upload_Process_Download_Delete_EnforcesOwnershipAndQuarantine()
     {
         var factory = new FileApiFactory(fixture);
@@ -238,6 +270,7 @@ public sealed class FileEndpointTests(FileFixture fixture)
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync().ConfigureAwait(true));
         var paths = json.RootElement.GetProperty("paths");
+        Assert.True(paths.TryGetProperty("/api/files/internal/{id}/attachment", out _));
         foreach (var route in new[] { "/api/files", "/api/files/upload", "/api/files/{id}", "/api/files/{id}/download", "/api/files/internal/{id}/extracted", "/api/files/internal/{id}/ingested" })
             Assert.True(paths.TryGetProperty(route, out _), route);
     }

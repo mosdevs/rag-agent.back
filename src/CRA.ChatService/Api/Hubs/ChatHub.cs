@@ -91,6 +91,7 @@ public sealed class ChatHub(ISender sender, ISessionRepository sessions, CallerC
         return new HubException(code switch
         {
             "NOT_FOUND" => "Session not found.",
+            "ATTACHMENT_UNAVAILABLE" => "ATTACHMENT_UNAVAILABLE",
             "CONFLICT" or "CONCURRENCY_CONFLICT" => "A turn is already processing or this request was already used.",
             "VALIDATION_ERROR" or "BAD_REQUEST" => "Invalid request.",
             _ => "Unable to complete the request."
