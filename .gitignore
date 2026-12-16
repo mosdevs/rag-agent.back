@@ -23,3 +23,11 @@ src/.docker/
 # Private keys
 
 src/windows-dev/auth-private.pem
+
+
+# Documentation
+docs/
+CLAUDE.md
+FinalRagBackFix.md
+ListOfBug.md
+RAGvsBack.md
